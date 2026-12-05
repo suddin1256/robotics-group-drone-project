@@ -29,6 +29,16 @@ def pose_and_depth(observation,coordinates,raw,metric,k,d):
     ok,rvec,tvec,inliers=cv2.solvePnPRansac(points,uv,k,d,iterationsCount=100,reprojectionError=2.5,flags=cv2.SOLVEPNP_EPNP)
     if not ok or inliers is None or len(inliers)<16 or len(inliers)<.6*len(points):return None,'pose geometry rejected'
     ids=inliers.ravel();points=points[ids];uv=uv[ids]
+    # Refine pose against current optimized landmarks rather than retaining the
+    # minimal EPNP estimate. Keep an independent pixel check for fusion quality.
+    if len(points)>=30:
+        held=np.arange(len(points))%5==0
+        refined_r,refined_t=cv2.solvePnPRefineLM(points[~held],uv[~held],k,d,rvec.copy(),tvec.copy())
+        prediction=cv2.projectPoints(points[held],refined_r,refined_t,k,d)[0].reshape(-1,2)
+        reprojection=float(np.median(np.linalg.norm(prediction-uv[held],axis=1)))
+        if reprojection>2.5:return None,'independent pose reprojection rejected'
+        rvec,tvec=refined_r,refined_t
+    else:reprojection=None
     rotation=cv2.Rodrigues(rvec)[0];camera_points=points@rotation.T+tvec.ravel();z=camera_points[:,2]
     xy=np.rint(uv).astype(int);h,w=raw.shape
     valid=(z>1e-5)&(xy[:,0]>=0)&(xy[:,0]<w)&(xy[:,1]>=0)&(xy[:,1]<h)
@@ -52,7 +62,7 @@ def pose_and_depth(observation,coordinates,raw,metric,k,d):
     valid&=gradient<np.maximum(.15*depth,1e-5)
     depth[~valid]=0
     pose=np.eye(4);pose[:3,:3]=rotation.T;pose[:3,3]=-rotation.T@tvec.ravel()
-    return {'pose':pose,'depth':depth,'fit_error':error,'support':len(z)},None
+    return {'pose':pose,'depth':depth,'fit_error':error,'support':len(z),'reprojection_px':reprojection},None
 
 def transformed_frame(pose,depth,transform):
     s=float(transform['scale']);r=np.asarray(transform['rotation']);t=np.asarray(transform['translation'])
@@ -64,7 +74,7 @@ def reconstruct(room,aligned,voxel,max_frames=160):
     import open3d as o3d
     volume=o3d.pipelines.integration.ScalableTSDFVolume(voxel_length=voxel,sdf_trunc=voxel*4,
         color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
-    stats=Counter();accepted=[];rays=[];door_evidence=[];semantic_points=[];objects=[]
+    stats=Counter();accepted=[];rays=[];door_evidence=[];semantic_points=[];objects=[];up_hints=[];texture_frames=[];texture_rng=np.random.default_rng(21)
     for capture,data,transform in aligned:
         try:source=json.loads((capture/'source.json').read_text());live=Path(source['live']);k,d,w,h=camera_parameters(live.parent/'assets/tello_320_dense.yaml')
         except (OSError,ValueError,KeyError):stats['missing session source']+=1;continue
@@ -74,13 +84,19 @@ def reconstruct(room,aligned,voxel,max_frames=160):
             from fused_floorplan import calibrate
             metadata={p.stem:json.loads(p.read_text()) for p in (live/'frame-telemetry').glob('*.json')}
             telemetry_fit,_,_=calibrate(data,metadata)
-            if telemetry_fit is not None:stats['captures with telemetry alignment']+=1
+            if telemetry_fit is not None:
+                stats['captures with telemetry alignment']+=1
+                # Native telemetry Z was observed down-positive in the unit audit.
+                up_hints.append(np.asarray(transform['rotation'])@telemetry_fit['rotation'].T@np.array([0.,0.,-1.]))
         except (OSError,ValueError,KeyError):pass
         packets=sorted((live/'depth-frames').glob('*.npz'))
+        if source.get('depth_stamps') is not None:
+            allowed=set(source['depth_stamps']);packets=[p for p in packets if p.stem in allowed]
+        observation_folder=live/source.get('observation_dir','observations')
         if not source.get('background_build'):packets=packets[::max(1,math.ceil(len(packets)/max_frames))]
         for packet in packets:
             try:
-                observation_path=next((live/'observations'/f'{int(packet.stem)+offset}.json' for offset in [0,-1,1,-2,2] if (live/'observations'/f'{int(packet.stem)+offset}.json').exists()),live/'observations'/(packet.stem+'.json'))
+                observation_path=next((observation_folder/f'{int(packet.stem)+offset}.json' for offset in [0,-1,1,-2,2] if (observation_folder/f'{int(packet.stem)+offset}.json').exists()),observation_folder/(packet.stem+'.json'))
                 observation=json.loads(observation_path.read_text())
                 if abs(observation.get('map_origin',data['map_origin'])-data['map_origin'])>1e-5:stats['different map origin']+=1;continue
                 with np.load(packet,allow_pickle=False) as pack:
@@ -132,20 +148,31 @@ def reconstruct(room,aligned,voxel,max_frames=160):
                     lo,hi=np.quantile(samples,[.1,.9],axis=0)
                     center=(lo+hi)/2
                     existing=next((item for item in objects if item['label']==obj['label'] and np.linalg.norm(center-np.asarray(item['center']))<max(voxel*4,np.linalg.norm(hi-lo)*.5)),None)
-                    item={'label':obj['label'],'center':center.tolist(),'min':lo.tolist(),'max':hi.tolist(),'support':1,'source_stamp':stamp}
+                    item={'label':obj['label'],'center':center.tolist(),'min':lo.tolist(),'max':hi.tolist(),'support':1,'source_stamp':stamp,'samples':samples[::max(1,int(np.ceil(len(samples)/200)))].tolist()}
                     if existing:
                         item['support']=existing['support']+1
+                        combined=existing.get('samples',[])+item['samples'];item['samples']=combined[::max(1,int(np.ceil(len(combined)/600)))]
                         existing.update(item)
                     else:objects.append(item)
                 if labels is not None:
                     rect_labels=cv2.remap(labels,map_x,map_y,cv2.INTER_NEAREST)
-                    for point,label in zip(endpoints,rect_labels[yy[good],xx[good]]):
+                    rect_confidence=cv2.remap(confidence,map_x,map_y,cv2.INTER_NEAREST) if confidence is not None else np.ones((h,w))
+                    for point,label,score in zip(endpoints,rect_labels[yy[good],xx[good]],rect_confidence[yy[good],xx[good]]):
+                        if score<.45:continue
                         if int(label) in {0,3,5,8,14,58}:semantic_points.append([*point.tolist(),int(label)])
                 try:
                     structure=json.loads((live/'structure-frames'/(packet.stem+'.json')).read_text())
                     door_evidence.extend([dict(door,source_stamp=stamp,map_id=capture.name) for door in structure.get('doors',[])])
                 except (OSError,ValueError):pass
-                accepted.append({'map_id':capture.name,'stamp':stamp,'depth_fit_error':fitted['fit_error'],'landmarks':fitted['support']})
+                accepted.append({'map_id':capture.name,'stamp':stamp,'depth_fit_error':fitted['fit_error'],'landmarks':fitted['support'],'reprojection_px':fitted['reprojection_px']})
+                from reconstruction_audit import sharpness
+                texture={'rgb':colour,'depth':rectified,'pose':pose,'k':k,'sharpness':sharpness(colour)}
+                # Bounded reservoir preserves coverage across flights without
+                # retaining every RGB/depth image in memory.
+                slot=len(texture_frames) if len(texture_frames)<48 else int(texture_rng.integers(0,len(accepted)))
+                if slot<48:
+                    if slot==len(texture_frames):texture_frames.append(texture)
+                    else:texture_frames[slot]=texture
             except FileNotFoundError:stats['no matching tracked frame or packet']+=1
             except (OSError,ValueError,KeyError,cv2.error):stats['incomplete packet or invalid pose']+=1
     mesh=volume.extract_triangle_mesh();mesh.compute_vertex_normals();cloud=volume.extract_point_cloud()
@@ -196,11 +223,33 @@ def reconstruct(room,aligned,voxel,max_frames=160):
             if count and distances[0]<(voxel*4)**2:structure_colors[i]=palette.get(int(samples[indices[0],3]),[.4,.48,.52])
     summary['placed_objects']=len(objects)
     summary['floor_samples']=sum(point[3]==3 for point in semantic_points)
+    from room_floor import floor_plane
+    hint=np.median(up_hints,axis=0) if up_hints else None
+    if hint is not None:
+        hint=hint/np.linalg.norm(hint) if np.linalg.norm(hint)>.5 else None
+    floor=floor_plane([point[:3] for point in semantic_points if point[3]==3],[origin for origin,_ in rays],hint)
+    summary['floor']=floor
+    # Upright oriented bounds from observed object points, not map-axis boxes.
+    for obj in objects:
+        samples=np.asarray(obj.pop('samples',[]),float)
+        if len(samples)<12 or floor.get('state')!='estimated':continue
+        basis=np.asarray(floor['basis']);local=samples@basis.T;center=np.median(local,axis=0)
+        _,_,vt=np.linalg.svd(local[:,:2]-center[:2],full_matrices=False);u=vt[0];v=np.array([-u[1],u[0]])
+        axes=np.array([[*u,0],[*v,0],[0,0,1.]])
+        aligned=(local-center)@axes.T;lo,hi=np.quantile(aligned,[.1,.9],axis=0)
+        corners=np.array([[hi[j] if i&(1<<j) else lo[j] for j in range(3)] for i in range(8)])
+        obj['corners']=((corners@axes+center)@basis).tolist();obj['orientation']='estimated from observed points and floor'
+    from room_walls import fit_walls
+    structure=fit_walls([point[:3] for point in semantic_points if point[3]==0],floor,voxel)
+    summary['wall_planes']=len(structure['walls']);summary['room_corners']=len(structure['corners'])
     # Export fused RGB surface samples separately from sparse SLAM landmarks.
     surface=cloud.voxel_down_sample(max(voxel*.5,1e-6))
     surface_points=np.asarray(surface.points);surface_colors=np.asarray(surface.colors)
     step=max(1,int(math.ceil(len(surface_points)/100000)))
-    result={'vertices':vertices.tolist(),'triangles':triangles.tolist(),'colors':np.clip(colors,0,1).tolist(),'structure_colors':structure_colors.tolist(),'objects':objects,'floor_points':[point[:3] for point in semantic_points if point[3]==3],'surface_points':surface_points[::step].tolist(),'surface_colors':np.clip(surface_colors[::step],0,1).tolist(),'surface_radius':voxel*.7,'summary':summary}
+    result={'vertices':vertices.tolist(),'triangles':triangles.tolist(),'colors':np.clip(colors,0,1).tolist(),'structure_colors':structure_colors.tolist(),'objects':objects,'floor':floor,'floor_points':[point[:3] for point in semantic_points if point[3]==3],'surface_points':surface_points[::step].tolist(),'surface_colors':np.clip(surface_colors[::step],0,1).tolist(),'surface_radius':voxel*.7,'summary':summary}
+    result['room_structure']=structure
+    from room_texture import texture_mesh
+    result['texture']=texture_mesh(room,vertices,triangles,texture_frames,voxel)
     atomic(room/'room-mesh.json',result)
     atomic(room/'occupancy.json',{'resolution':voxel,'units':summary['units'],'planning_ready':False,'cells':cells,'unknown_is_blocked':True})
     atomic(room/'reconstruction-status.json',summary)

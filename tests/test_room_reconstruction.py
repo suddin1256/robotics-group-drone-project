@@ -12,6 +12,30 @@ if np is not None:
 
 @unittest.skipIf(np is None,'Requires the vision environment (numpy and OpenCV)')
 class ReconstructionTests(unittest.TestCase):
+    def test_overlap_survives_descriptor_outliers_but_needs_independent_support(self):
+        rng=np.random.default_rng(61);points=rng.normal(size=(200,3));descs=rng.integers(0,256,(200,32),dtype=np.uint8)
+        target=1.7*points+[2,-1,3]
+        target[80:]=rng.normal(size=(120,3))*4
+        result,reason=roommap.registration(points,target,descs,descs)
+        self.assertIsNone(reason);self.assertAlmostEqual(result['scale'],1.7,places=6)
+        self.assertGreaterEqual(result['heldout_inliers'],6)
+        # A perfect training fit is insufficient when independent matches fail.
+        target=1.7*points+[2,-1,3];target[::5]=rng.normal(size=(40,3))*4
+        result,reason=roommap.registration(points,target,descs,descs)
+        self.assertIsNone(result);self.assertIn('Independent',reason)
+    def test_joint_refinement_reduces_shared_landmark_error_without_moving_anchor(self):
+        rng=np.random.default_rng(25);p=rng.normal(size=(60,3));descs=rng.integers(0,256,(60,32),dtype=np.uint8)
+        aligned=[];items={}
+        for i in range(3):
+            path=Path(str(i));points=(p-[i*2,0,0])/(i+1)
+            transform={'scale':i+1.,'rotation':np.eye(3),'translation':np.array([i*2,.01*i,0])}
+            aligned.append((path,{},transform));items[path.name]=({},points,points,descs,np.empty((0,3)))
+        refined,stats=roommap.refine_alignments(aligned,items)
+        self.assertEqual(stats['overlap_edges'],3)
+        self.assertLess(stats['error_after'],stats['error_before'])
+        np.testing.assert_array_equal(refined[0][2]['translation'],[0,0,0])
+        for i,(_,_,transform) in enumerate(refined):
+            np.testing.assert_allclose(transform['scale']*items[str(i)][2]@transform['rotation'].T+transform['translation'],p,atol=1e-5)
     def test_later_bridge_capture_links_previously_unmatched_flight(self):
         rng=np.random.default_rng(12);points=rng.normal(size=(60,3));descs=rng.integers(0,256,(60,32),dtype=np.uint8)
         with tempfile.TemporaryDirectory() as directory:

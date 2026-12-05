@@ -9,7 +9,7 @@ Install Git and a Python 3 version (3.10 or later) if missing. On a Mac, `git --
 ```sh
 git clone https://github.com/suddin1256/robotics-group-drone-project.git
 cd robotics-group-drone-project
-python3 bootstrap.py --vision
+python3 bootstrap.py --hardware --vision --slam --deblur
 python3 start.py --demo --no-slam --vision
 ```
 
@@ -52,7 +52,19 @@ Stop the program before updating. From a clean checkout on your tracking branch:
 python3 update.py
 ```
 
-This performs a fast-forward Git pull and checks a hash of dependency manifests/locks. Code-only changes do not reinstall packages. If dependencies change, it invokes bootstrap again, preserving that laptop's selected features. Local edits cause the update to stop rather than overwrite them. You can also use `git pull --ff-only` followed by `python3 bootstrap.py --check` manually.
+This follows the remote default checkpoint branch and fast-forwards it. It prepares hardware, vision, SLAM, mapping and local deblurring when dependencies or preparation scripts change, or required model files are missing. Local edits, unshared commits or a custom feature branch stop automatic branch switching. Old checkpoint branches are kept. Models download while online and run locally afterward.
+
+For a clone still using the old updater, switch once:
+
+```sh
+git fetch origin
+git switch --track origin/checkpoint-4
+python3 update.py
+```
+
+Use `git switch checkpoint-4` if that local branch already exists. To prepare dependencies without fetching code, use `python3 update.py --no-pull`.
+
+The current ONNX Runtime wheel needs macOS 14 or newer on Apple Silicon. The metric depth and deblur paths select MPS when available, with unsupported PyTorch operators allowed to fall back to CPU. The Intel package set remains separate. This is compatibility support, not a promise of real-time inference or validated obstacle avoidance.
 
 The local `.local/setup.json` is ignored by Git. It remembers the host platform and whether vision/hardware were installed. The launcher rejects a changed dependency fingerprint and explains how to update.
 

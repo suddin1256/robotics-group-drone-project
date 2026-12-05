@@ -79,6 +79,8 @@ class ManualLaunch(Node):
             rc = request["rc"]
             if request.get("dry_run") is not False:
                 return
+            if request.get('supervised') is not True:
+                return
             if not -0.1 <= age <= 0.35:
                 return
             if not isinstance(rc, list) or len(rc) != 4:
@@ -101,6 +103,8 @@ class ManualLaunch(Node):
             # Landing remains available with keyboard controls disabled.
             if "land" in actions:
                 self.actions.append("land")
+            if "stop" in actions:
+                self.actions.append("stop")
 
             if request.get("input_fresh") is not True:
                 self.rc = [0, 0, 0, 0]
@@ -114,7 +118,6 @@ class ManualLaunch(Node):
 
             if "stop" in actions:
                 self.rc = [0, 0, 0, 0]
-                self.actions.append("stop")
 
             if "toggle_flight" in actions and not any(rc):
                 self.actions.append("arm")
@@ -182,7 +185,10 @@ class ManualLaunch(Node):
                     if self.phase in {"arming", "armed_unconfirmed"}:
                         self.request_landing("arming cancelled")
 
-                if "arm" in actions and self.phase == "grounded":
+                # A cancel/landing request queued in the same cycle must win,
+                # including while still grounded before arming has begun.
+                if ("arm" in actions and self.phase == "grounded"
+                        and "stop" not in actions and "land" not in actions):
                     if not self.enabled:
                         print("Arming blocked: ground-check mode.", flush=True)
                     elif not fresh or telemetry_age > 1:

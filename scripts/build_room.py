@@ -24,7 +24,7 @@ def fingerprint(bag):
     digest=hashlib.sha256()
     for path in sorted(bag.glob('*')):
         if path.is_file():digest.update(f'{path.name}:{path.stat().st_size}:{path.stat().st_mtime_ns}'.encode())
-    for name in ['scripts/build_room.py','ros/extract_mapping_bag.py','slam/src/tello_live_slam/main.cc','slam/assets/tello_320_dense.yaml','vision/room_models.py','vision/dense_reconstruction.py','vision/models/mapping-ready.json']:
+    for name in ['scripts/build_room.py','ros/extract_mapping_bag.py','ros/slam_quality.py','slam/src/tello_live_slam/main.cc','slam/assets/tello_320_dense.yaml','vision/room_models.py','vision/dense_reconstruction.py','vision/models/mapping-ready.json']:
         path=ROOT/name
         if path.exists():digest.update(path.read_bytes())
     return digest.hexdigest()
@@ -70,7 +70,7 @@ def model_keyframes(live,maps,update):
             if item is None:continue
             stream.seek(item['offset']);stamp,w,h=struct.unpack('<dII',stream.read(16))
             pixels=stream.read(w*h*3)
-            if (w,h)!=(320,240) or len(pixels)!=w*h*3:raise ValueError('Incomplete extracted image packet')
+            if not (0<w<=1920 and 0<h<=1080) or len(pixels)!=w*h*3:raise ValueError('Incomplete extracted image packet')
             frame=np.frombuffer(pixels,np.uint8).reshape(h,w,3).copy();name=str(round(stamp*1e6))
             metric=depth.predict(frame);labels,confidence=structure.predict(frame)
             semantic=yolo.predict(frame,imgsz=320,conf=.25,device=depth.device,verbose=False)[0]
@@ -107,8 +107,9 @@ def run(args):
         if not vocabulary.exists():raise ValueError('Missing SLAM vocabulary; run laptop setup first')
         for number,recording in enumerate(recordings):
             if STOP:raise Cancelled()
-            update(recording=recording['name'],recording_index=number+1,keyframes_done=0,keyframes_total=0,images_done=0,stage='checking saved work')
-            bag=Path(recording['path']);key=recording['id']+':'+fingerprint(bag)
+            update(recording=recording['name'],recording_index=number+1,keyframes_done=0,keyframes_total=0,images_done=0,image_quality=None,tracking=None,stage='checking saved work')
+            quality=getattr(args,'quality','standard')
+            bag=Path(recording['path']);key=recording['id']+':'+quality+':'+fingerprint(bag)
             saved=cache.get(key)
             if not args.force and saved and cache_complete(store,saved):
                 state['cached']+=1;update(completed=number+1);continue
@@ -122,12 +123,12 @@ def run(args):
                 try:os.link(vocabulary,assets/'orb_vocab.fbow')
                 except OSError:shutil.copy2(vocabulary,assets/'orb_vocab.fbow')
                 update(stage='reading recording')
-                child([pixi,'run','--manifest-path',manifest,'python',ROOT/'ros/extract_mapping_bag.py',bag,live],ROOT,env,
+                child([pixi,'run','--manifest-path',manifest,'python',ROOT/'ros/extract_mapping_bag.py',bag,live,'--quality',quality],ROOT,env,
                     lambda:update(images_done=(read(live/'extraction-progress.json',{}) or {}).get('images',0)))
-                update(stage='locating cameras with SLAM',images_total=len(read(live/'frames-index.json',[])))
+                update(stage='locating cameras with SLAM',image_quality=read(live/'image-quality.json',{}),images_total=len(read(live/'frames-index.json',[])))
                 last_snapshot=[None]
                 def slam_progress():
-                    progress=read(live/'slam-status.json',{}) or {};update(images_done=progress.get('processed_frames',0))
+                    progress=read(live/'slam-status.json',{}) or {};update(images_done=progress.get('processed_frames',0),tracking=progress)
                     data=read(live/'map.json',{}) or {}
                     if data.get('timestamp')!=last_snapshot[0]:capture_session(store,current);last_snapshot[0]=data.get('timestamp')
                 child([pixi,'run','--manifest-path',slam_manifest,binary,'--ordered-input','live/slam-input.bin'],runtime,env,slam_progress)
@@ -158,6 +159,27 @@ def run(args):
         update(stage='aligning recordings and building room surfaces')
         child([sys.executable,ROOT/'scripts/rebuild_room_map.py','--room',folder],ROOT,env)
         result=read(folder/'room-map.json',{}) or {}
+        # Reuse original keyframe images to localize reliable portions of an
+        # unmatched flight directly into the existing room. Never force its map.
+        recovered=[];recovery_notes=[]
+        if result.get('separate_maps'):
+            from recover_room_capture import recover
+            def recovery_progress():
+                if STOP:raise Cancelled()
+            for capture in result.get('sessions',[]):
+                if capture.get('aligned'):continue
+                source=read(folder/'maps'/capture['map_id']/'source.json',{}) or {}
+                if not source or source.get('image_relocalized'):continue
+                update(stage='recovering unmatched recording views',recovery_capture=capture['map_id'])
+                if STOP:raise Cancelled()
+                try:
+                    key,audit=recover(store,room['id'],capture['map_id'],recovery_progress,use_deblur=getattr(args,'deblur',False));recovered.append({'capture':key,'validated_keyframes':audit['accepted'],'restoration':audit['restoration']})
+                except (ValueError,OSError,KeyError) as error:recovery_notes.append(str(error))
+            if recovered:
+                update(stage='fusing validated recovered views',recovered=recovered)
+                child([sys.executable,ROOT/'scripts/rebuild_room_map.py','--room',folder],ROOT,env)
+                result=read(folder/'room-map.json',{}) or {}
+        update(recovered=recovered,recovery_notes=recovery_notes)
         update(state='finished' if not state['failures'] else 'finished with warnings',stage='saved',ended=time.time(),aligned_maps=result.get('aligned_maps',0),separate_maps=result.get('separate_maps',0),integrated_frames=result.get('dense',{}).get('integrated_frames',0))
     except Cancelled:
         if current:store.update_session(current['id'],state='interrupted',ended=time.time(),error='Room build cancelled; source recording unchanged.')
@@ -166,5 +188,5 @@ def run(args):
         update(state='failed',stage='stopped',error=str(error),ended=time.time());raise
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--store',type=Path,required=True);parser.add_argument('--room',required=True);parser.add_argument('--profile',required=True);parser.add_argument('--reuse-existing',action='store_true');parser.add_argument('--force',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--store',type=Path,required=True);parser.add_argument('--room',required=True);parser.add_argument('--profile',required=True);parser.add_argument('--reuse-existing',action='store_true');parser.add_argument('--force',action='store_true');parser.add_argument('--quality',choices=['standard','detail'],default='standard');parser.add_argument('--deblur',action='store_true');args=parser.parse_args()
     signal.signal(signal.SIGINT,stop);signal.signal(signal.SIGTERM,stop);run(args)

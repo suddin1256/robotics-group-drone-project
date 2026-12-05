@@ -1,5 +1,35 @@
 # Independent vision workers and ordered SLAM playback
 
+## Lean live metric mode
+
+Live sessions using indoor metric depth now automatically use one YOLO worker
+(one CPU thread, capped at 4 FPS), metric depth and a separate geometry-only
+occupancy worker. Stella, recording and supervision remain enabled. Duplicate
+YOLO inference, SegFormer wall/door labels and the older floor-plan worker are
+deferred to postprocessing. Recorded playback and room builds retain full labels.
+Use `--live-perception full` to restore the previous live pipeline, or
+`--live-perception lean` to reproduce the lean pipeline with a demo/recording.
+No new weights, cloud processing or uploads are involved.
+
+The Intel session recorded on December 5 had 2.51 seconds of depth inference
+and 2.56 seconds of source age in its final saved snapshot. This exceeded the
+0.75-second forward-evidence age limit. This is one snapshot, not an average.
+The stationary 1–5 foot tests also overestimated distance at every reference.
+These are separate latency and accuracy limitations. Keep both in the demo's
+limitations: a speed optimization does not validate a three-foot safety zone.
+
+The supervisor now displays forward readiness even without a forward command,
+so neutral-stick status no longer hides an unvalidated/stale perception gate.
+No physical automatic obstacle-stop or autonomous exploration test has passed.
+
+An isolated synthetic-camera check of lean mode on this Intel Mac collected
+17 depth outputs at input target 266, without SLAM or concurrent regression
+tests. Inference averaged 1.61 seconds (0.77–4.25); source age averaged 1.69
+seconds (0.79–4.45). These include startup/warm-up outputs and are not a
+controlled before/after speed comparison. Even the fastest observed source age
+exceeded the current 0.75-second gate. Raw local results are saved in
+`.tmp/lean-clean-benchmark.json`. Apple Silicon has not been benchmarked here.
+
 The earlier V4 path ran MiDaS and YOLO serially, limited results to 1 Hz, and refreshed the browser once per second. SLAM read the same overwritten latest-frame file, so it could miss intermediate images when busy. The new paths separate throughput from freshness.
 
 ## Full recording experiment

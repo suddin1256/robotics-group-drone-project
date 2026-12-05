@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import os
+import math,uuid
 from urllib.parse import urlparse
 import threading
 import time
@@ -21,6 +22,8 @@ launch_surface = "ground"
 table_height_cm = None
 tools = deque()
 control_status = "{}"
+supervisor_requests=deque()
+manual_override=False
 live_folder = Path(os.environ["TELLO_RUNTIME_DIR"])
 allowed = {"w", "s", "a", "d", "ArrowUp", "ArrowDown",
            "ArrowLeft", "ArrowRight"}
@@ -34,7 +37,7 @@ if PLAYBACK_ONLY:
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
-        if path in {'/slam_blocks.js', '/floor_map.js', '/motion_comparison.js'}:
+        if path in {'/slam_blocks.js', '/floor_map.js', '/motion_comparison.js', '/controller_setup.js', '/supervisor_ui.js','/range_ui.js'}:
             body = Path(__file__).with_name(path[1:]).read_bytes()
             content_type = 'application/javascript; charset=utf-8'
         elif path == "/control.json":
@@ -46,7 +49,9 @@ class Handler(BaseHTTPRequestHandler):
             "/vision.jpg", "/vision-status.json", "/playback.json",
             "/depth.jpg", "/depth-status.json", "/slam-status.json",
             "/floorplan.json", "/driver-data.json", "/image-metadata.json", "/comparison.json",
-            "/metric-telemetry.json", "/structure.jpg", "/structure-status.json"
+            "/metric-telemetry.json", "/structure.jpg", "/structure-status.json",
+            "/supervisor-status.json", "/avoidance-status.json", "/range-status.json", "/range-grid.json",
+            "/local-occupancy.json", "/scan-preview.json", "/live-scene.json", "/distance-test-status.json", "/scan-status.json"
         }:
             try:
                 body = (live_folder / path[1:]).read_bytes()
@@ -81,11 +86,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        global keys, last_input, input_enabled, selected_mode, launch_surface, table_height_cm
+        global keys, last_input, input_enabled, selected_mode, launch_surface, table_height_cm, manual_override
         if PLAYBACK_ONLY:
             self.send_error(403, 'Flight controls disabled during bag playback')
             return
-        if self.path not in {"/input", "/tool"}:
+        if self.path not in {"/input", "/tool", "/supervisor", "/distance-test"}:
             self.send_error(404)
             return
         try:
@@ -93,6 +98,28 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 2048:
                 raise ValueError("Invalid request size")
             data = json.loads(self.rfile.read(length))
+            if self.path=='/distance-test':
+                if not isinstance(data,dict) or set(data)-{'expected_ft','samples'}:raise ValueError('Invalid distance test')
+                value=data.get('expected_ft');samples=data.get('samples',10)
+                if type(value) not in (int,float) or not math.isfinite(value) or not .5<=value<=15:raise ValueError('Measured distance must be 0.5–15 feet')
+                if type(samples) is not int or not 5<=samples<=30:raise ValueError('Invalid sample count')
+                try:status=json.loads((live_folder/'range-status.json').read_text())
+                except (OSError,ValueError):raise ValueError('Metric depth is not ready')
+                age=(time.time_ns()-status.get('output_stamp_ns',0))/1e9
+                if status.get('state')!='running' or not 0<=age<=30:raise ValueError('Metric depth is not producing frames. Check its status above.')
+                request={'id':uuid.uuid4().hex,'expected_m':value*.3048,'samples':samples,'created':time.time()}
+                temp=live_folder/'distance-test-request.tmp';temp.write_text(json.dumps(request));temp.replace(live_folder/'distance-test-request.json')
+                self.send_response(204);self.end_headers();return
+            if self.path=='/supervisor':
+                if not isinstance(data,dict):raise ValueError('Invalid supervisor request')
+                allowed_settings={'avoidance_paused','autonomy','source'}
+                if not data or not set(data)<=allowed_settings:raise ValueError('Unsupported supervisor setting')
+                if 'avoidance_paused' in data and type(data['avoidance_paused']) is not bool:raise ValueError('Invalid pause setting')
+                if 'autonomy' in data and data['autonomy'] not in {'stop','resume'}:raise ValueError('Invalid autonomy setting')
+                if 'source' in data and data['source'] not in {'planner','scan'}:raise ValueError('Invalid autonomy source')
+                if data.get('autonomy')=='resume' and 'source' not in data:raise ValueError('Choose an autonomy source')
+                with lock:supervisor_requests.append(data)
+                self.send_response(204);self.end_headers();return
             if self.path == '/tool':
                 if data.get('tool')!='exposure' or type(data.get('value')) is not int or data['value'] not in {0,1,2}:
                     raise ValueError('Unsupported tool')
@@ -104,6 +131,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 keys = {k for k in requested if k in allowed}
                 input_enabled = data.get("enabled") is True
+                manual_override=data.get('manual_override') is True or bool(keys) or bool(data.get('action'))
                 mode = data.get("mode", "slow")
                 if mode in {"slow", "normal", "fast", "descent"}:
                     selected_mode = mode
@@ -131,8 +159,9 @@ class ManualControl(Node):
     def __init__(self):
         super().__init__("manual_control_live")
         self.publisher = None if PLAYBACK_ONLY else self.create_publisher(
-            String, "/tello/manual_control", 10
+            String, "/tello/manual_intent", 1
         )
+        self.supervisor_publisher=None if PLAYBACK_ONLY else self.create_publisher(String,'/tello/supervisor_settings',1)
         self.tools_publisher = None if PLAYBACK_ONLY else self.create_publisher(String,'/tello/tools',10)
         self.driver_status_subscription = self.create_subscription(
             String, "/tello/control_status", self.receive_driver_status, 10
@@ -156,6 +185,8 @@ class ManualControl(Node):
             actions.clear()
             surface,height=launch_surface,table_height_cm
             requests=list(tools);tools.clear()
+            settings=list(supervisor_requests);supervisor_requests.clear()
+            human=manual_override
         for request in requests:
             request['sent_stamp_ns']=time.time_ns()
             tool=String();tool.data=json.dumps(request);self.tools_publisher.publish(tool)
@@ -175,9 +206,12 @@ class ManualControl(Node):
             "input_fresh": fresh,
             "sent_stamp_ns": time.time_ns(),
             "actions": pending,
+            "manual_override":bool(human or pending),
             "launch_surface":surface,"table_height_cm":height
         })
         self.publisher.publish(message)
+        for setting in settings:
+            setting['sent_stamp_ns']=time.time_ns();msg=String();msg.data=json.dumps(setting);self.supervisor_publisher.publish(msg)
 
         current = (tuple(rc), fresh)
         if current != self.previous:

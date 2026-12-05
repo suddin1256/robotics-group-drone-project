@@ -24,10 +24,11 @@ class IndoorDepth:
         if getattr(self.model.config,'depth_estimation_type',None)!='metric':raise ValueError('Expected the indoor metric checkpoint')
         # Older Transformers silently use the relative-depth head for this config.
         if type(self.model.head.activation2).__name__!='Sigmoid':raise RuntimeError('Metric depth requires transformers>=4.46.3; rerun setup.')
-    def predict(self,frame):
+    def predict(self,frame,input_size=266):
         import torch
+        if type(input_size) is not int or input_size%14 or not 140<=input_size<=518:raise ValueError('Depth input must be a multiple of 14 between 140 and 518')
         # 266 pixels keeps ViT patches valid without claiming full-resolution accuracy.
-        inputs=self.processor(images=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB),size={'height':266,'width':266},return_tensors='pt').to(self.device)
+        inputs=self.processor(images=cv2.cvtColor(frame,cv2.COLOR_BGR2RGB),size={'height':input_size,'width':input_size},return_tensors='pt').to(self.device)
         with torch.inference_mode():raw=self.model(**inputs).predicted_depth[:,None]
         raw=torch.nn.functional.interpolate(raw,size=frame.shape[:2],mode='bilinear',align_corners=False)[0,0]
         return raw.detach().cpu().numpy().astype(np.float32)
@@ -75,6 +76,9 @@ def doorway_candidates(frame,labels,confidence,depth):
     for x,y,bw,bh,basis in regions:
         if any(abs(x-r['box'][0])+abs(y-r['box'][1])<20 for r in result):continue
         x2=min(w,x+bw);y2=min(h,y+bh);cx1=x+bw//4;cx2=x+3*bw//4;cy1=y+bh//4;cy2=y+3*bh//4
+        if depth is None:
+            result.append({'box':[x,y,x2,y2],'state':'unknown','basis':basis,'depth_gap_predicted_m':None,'verified':False,'traversable':False})
+            continue
         center=depth[cy1:cy2,cx1:cx2];jamb=np.concatenate([depth[y:y2,max(0,x-5):min(w,x+5)].ravel(),depth[y:y2,max(0,x2-5):min(w,x2+5)].ravel()])
         center=center[np.isfinite(center)&(center>.15)&(center<15)];jamb=jamb[np.isfinite(jamb)&(jamb>.15)&(jamb<15)]
         state='unknown';gap=None

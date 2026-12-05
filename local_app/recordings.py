@@ -19,7 +19,7 @@ def invalidate(store,room_id):
     # manager rebuilds from remaining captures; never show removed evidence.
     for name in ['room-map.json','room-mesh.json','occupancy.json','reconstruction-status.json']:
         write(folder/name,{'state':'waiting','points':[],'vertices':[],'triangles':[],'sessions':[],'planning_ready':False,'note':'Recording assignments changed; rebuilding room.'})
-    for name in ['room-mesh.ply','room-surfaces.ply','room.ot','occupancy-rays.txt']:(folder/name).unlink(missing_ok=True)
+    for name in ['room-mesh.ply','room-surfaces.ply','room.ot','occupancy-rays.txt','room-texture.jpg']:(folder/name).unlink(missing_ok=True)
 
 def inventory(store):
     rows=store.rows('SELECT recordings.*,rooms.name AS room_name FROM recordings LEFT JOIN rooms ON rooms.id=recordings.room_id ORDER BY recordings.name DESC')

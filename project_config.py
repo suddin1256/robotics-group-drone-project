@@ -31,7 +31,9 @@ def pixi_executable():
 def fingerprint(features, host):
     files = ['environments/core/pixi.toml', 'environments/core/pixi.lock', 'dependencies.json']
     if 'vision' in features:
-        files += ['vision/requirements-intel-mac.txt' if host == 'osx-64' else 'vision/requirements-portable.txt']
+        files += ['vision/requirements-intel-mac.txt' if host == 'osx-64' else 'vision/requirements-portable.txt',
+                  'vision/prepare_mapping.py','vision/room_models.py','bootstrap.py']
+    if 'deblur' in features:files+=['vision/deblur.py','third_party/nafnet/arch.py']
     if 'slam' in features:
         files += ['environments/slam/pixi.toml', 'environments/slam/pixi.lock',
                   'scripts/build_slam.py','slam/src/tello_live_slam/CMakeLists.txt',

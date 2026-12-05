@@ -9,11 +9,11 @@ if __name__=='__main__':
     if state and state.get('fingerprint')!=fingerprint(state.get('features',[]),host_platform()):
         # Reconcile the existing portable installation instead of pretending that
         # a changed dependency fingerprint has already been satisfied.
-        flags=['--'+feature for feature in ['hardware','vision','slam'] if feature in state.get('features',[])]
+        flags=['--'+feature for feature in ['hardware','vision','slam','deblur'] if feature in state.get('features',[])]
         if '--vision' not in flags:flags.append('--vision')
         subprocess.run([sys.executable,str(ROOT/'bootstrap.py'),*flags],check=True)
         raise SystemExit(0)
-    subprocess.run([sys.executable,'-m','pip','install','transformers==4.46.3','open3d==0.19.0'],check=True)
+    subprocess.run([sys.executable,'-m','pip','install','transformers==4.46.3','open3d==0.19.0','scipy==1.13.1'],check=True)
     subprocess.run([sys.executable,str(ROOT/'vision/prepare_mapping.py')],check=True)
     command=[sys.executable,str(ROOT/'scripts/build_octomap.py')]
     if (Path.home()/'Documents/tello-slam/pixi.toml').exists() and not (ROOT/'local/lib/libstella_vslam.dylib').exists():command+=['--reuse-existing']

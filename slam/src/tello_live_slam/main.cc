@@ -41,11 +41,16 @@ int main(int argc, char** argv) {
     fs::create_directories("live");
     auto cfg = std::make_shared<stella_vslam::config>(
         "assets/tello_320_dense.yaml");
+    const auto expected_width=cfg->yaml_node_["Camera"]["cols"].as<unsigned int>();
+    const auto expected_height=cfg->yaml_node_["Camera"]["rows"].as<unsigned int>();
     stella_vslam::system slam(cfg, "assets/orb_vocab.fbow");
     slam.startup();
     double previous = -1, last_export = 0;
     std::streamoff offset = 0;
     size_t processed_frames = 0;
+    size_t tracked_frames=0,lost_frames=0,tracking_losses=0;
+    std::string previous_state;
+    double total_feed_seconds=0;
     double last_progress = 0, feed_seconds = 0;
     auto progress = [&]() {
         const double wall = now_seconds();
@@ -61,6 +66,11 @@ int main(int argc, char** argv) {
                << ",\"processed_frames\":" << processed_frames
                << ",\"expected_frames\":" << expected
                << ",\"last_feed_seconds\":" << feed_seconds
+               << ",\"tracked_frames\":" << tracked_frames
+               << ",\"lost_frames\":" << lost_frames
+               << ",\"tracking_losses\":" << tracking_losses
+               << ",\"width\":" << expected_width << ",\"height\":" << expected_height
+               << ",\"mean_feed_seconds\":" << (processed_frames ? total_feed_seconds/processed_frames : 0)
                << ",\"state\":" << std::quoted(complete ? "finished" : "processing") << "}";
         output.close();
         fs::rename("live/slam-status.tmp", "live/slam-status.json");
@@ -82,7 +92,7 @@ int main(int argc, char** argv) {
             input.read(reinterpret_cast<char*>(&height), 4);
             const double now = now_seconds();
 
-            if (!input || width != 320 || height != 240 ||
+            if (!input || width != expected_width || height != expected_height ||
                 (!ordered && (timestamp <= previous || now - timestamp > 2 ||
                 timestamp > now + 1))) {
                 progress();
@@ -90,8 +100,8 @@ int main(int argc, char** argv) {
                 continue;
             }
 
-            cv::Mat frame(240, 320, CV_8UC3);
-            input.read(reinterpret_cast<char*>(frame.data), 320*240*3);
+            cv::Mat frame(height, width, CV_8UC3);
+            input.read(reinterpret_cast<char*>(frame.data), width*height*3);
             if (!input) {
                 progress();
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -102,13 +112,17 @@ int main(int argc, char** argv) {
             const auto tracked_pose=slam.feed_monocular_frame(frame, timestamp);
             feed_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-feed_start).count();
             ++processed_frames;
-            if (ordered) offset += 16 + 320*240*3;
-            progress();
+            total_feed_seconds+=feed_seconds;
+            if (ordered) offset += 16 + width*height*3;
 
             // Exact-frame original-image keypoints paired with stable landmark IDs.
             // IDs are resolved against current map coordinates by the floor-plan worker.
             const auto frame_publisher = slam.get_frame_publisher();
             const auto tracking_state=frame_publisher->get_tracking_state();
+            if(tracking_state=="Tracking")++tracked_frames;else ++lost_frames;
+            if(previous_state=="Tracking" && tracking_state!="Tracking")++tracking_losses;
+            previous_state=tracking_state;
+            progress();
             if (tracking_history.empty() || tracking_history.back().second != tracking_state) {
                 tracking_history.emplace_back(timestamp,tracking_state);
             }
@@ -161,6 +175,11 @@ int main(int argc, char** argv) {
                    << "{\"timestamp\":" << (ordered ? now : timestamp)
                    << ",\"frame_timestamp\":" << timestamp
                    << ",\"processed_frames\":" << processed_frames
+                   << ",\"tracked_frames\":" << tracked_frames
+                   << ",\"untracked_frames\":" << lost_frames
+                   << ",\"tracking_losses\":" << tracking_losses
+                   << ",\"image_width\":" << width << ",\"image_height\":" << height
+                   << ",\"mean_feed_seconds\":" << total_feed_seconds/processed_frames
                    << ",\"ordered\":" << (ordered ? "true" : "false")
                    << ",\"state\":" << std::quoted(state)
                    << ",\"points\":[";

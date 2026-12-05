@@ -1,0 +1,21 @@
+// Run with node tests/test_room_viewer.js; no browser or dependencies needed.
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert');
+const fills=[],textures=[];
+const ctx=new Proxy({fill(){fills.push(this.fillStyle);},drawImage(...args){textures.push(args);}},{get:(o,k)=>o[k]||(()=>{}),set:(o,k,v)=>(o[k]=v,true)});
+const canvas={style:{},isConnected:true,clientWidth:800,clientHeight:600,getContext:()=>ctx,setPointerCapture(){}};
+const box={ResizeObserver:class{observe(){} disconnect(){}},devicePixelRatio:1};vm.createContext(box);
+const source=fs.readFileSync(path.join(__dirname,'../local_app/web/app.js'),'utf8');
+vm.runInContext('class CloudViewer{'+source.split('class CloudViewer{')[1].split('\npoll();')[0]+';this.Viewer=CloudViewer;',box);
+const v=new box.Viewer(canvas);v.mode='orbit';v.yaw=0;v.pitch=.45;v.center=[0,0,0];
+assert(v.project([0,0,1])[2]<v.project([0,0,0])[2],'Above-floor camera must see higher points as nearer');
+assert(v.project([0,2,0])[1]>v.project([0,1,0])[1],'Far floor must project upwards, not as an underside');
+assert(v.project([-1,1,0])[0]<v.project([1,1,0])[0],'Projection must preserve left/right');
+v.setMesh({style:'surface',vertices:[[-1,1,0],[1,1,0],[0,1,1],[-1,3,0],[1,3,0],[0,3,1]],triangles:[[0,1,2],[3,4,5]],colors:[[1,0,0],[1,0,0],[1,0,0],[0,0,1],[0,0,1],[0,0,1]]});
+assert.deepEqual(fills.slice(-2),['rgb(0,0,255)','rgb(255,0,0)'],'Far blue triangle must render before near red triangle');
+v.mesh.style='photo';v.mesh.texture={tiles:[0,1],tile_size:16,columns:256};v.textureImage={};v.draw();assert.equal(textures.length,2,'Photo mode must draw original-image triangle tiles');
+canvas.onpointerdown({button:0,clientX:0,clientY:0,pointerId:1});canvas.onpointermove({clientX:0,clientY:-10000,shiftKey:false});
+assert(v.pitch>0,'Overview drag must stay above the floor');canvas.onpointerup();
+v.mode='inside';v.yaw=0;v.pitch=0;v.center=[0,0,0];
+assert(v.project([0,2,0])[2]>0);assert(v.project([0,2,1])[1]>0);
+const saved=v.center.slice();v.zoom=2;v.setMesh(v.mesh);assert.deepEqual(v.center,saved);assert.equal(v.zoom,2);
+console.log('Overview orientation, occlusion, drag limits, inside projection and refresh preservation passed.');

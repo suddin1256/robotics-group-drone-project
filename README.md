@@ -1,8 +1,49 @@
 # TelloTubby
 
-Our robotics class project uses a Ryze Tello, ROS 2, Stella VSLAM, YOLO, and the MiDas vision systems. The dashboard shows the camera, telemetry, object detection, relative depth, and an experimental floor-plan map. We can fly manually or develop using recorded flights without connecting the drone.
+Our robotics class project uses a Ryze Tello to record flights and build room maps. TelloTubby is our local web app for controller setup, recordings, object detection, 3D room views and occupancy grids. It uses ROS 2, Stella VSLAM, YOLO and depth models.
 
-The connections and manual flight work. Mapping is still a work in progress: positions and distances are not yet reliable, and automatic obstacle avoidance is not implemented.
+The connections and manual flight work. Mapping is still a work in progress: positions and distances are not yet reliable. A command supervisor and forward stopping checks are available, but physical clearance and autonomous flight are not validated.
+
+## Checkpoint 4 updates
+
+- Added Bluetooth controller support for manual recovery and flight control.
+- Added a controller diagram, input tester and guided button mapping for PocketPad, Xbox and PlayStation layouts.
+- Added a supervisor so human control takes priority over autonomy inputs.
+- Started testing autonomy, obstacle stopping and scan planning. Automatic exploration is still disabled.
+- Added a 2D and 3D occupancy-map tab for each room.
+- Added local AI deblurring to try recovering blurry frames after a flight.
+- Improved room alignment, floor orientation, object labels and photo-textured 3D views.
+- Added higher-detail recorded processing and more SLAM tracking information.
+- Added measured-distance tests and found that depth estimates still need work.
+- Reduced the number of models running during live flights. Heavier processing runs afterward.
+- Updated setup and dependency downloads for the group's Intel and Apple Silicon Macs.
+
+## Screenshots
+
+Experimental 3D room reconstruction. Labels and geometry can still be wrong.
+
+![Photo-textured room reconstruction with tentative object labels](docs/images/checkpoint-4/room-reconstruction.png)
+
+Saved occupancy at an adjustable height. Orange is occupied evidence, blue is free-space evidence, gray is uncertain and unseen space stays unknown.
+
+![Two-dimensional occupancy map and height controls](docs/images/checkpoint-4/occupancy-map.png)
+
+<details>
+<summary>Profiles, recordings and controller setup</summary>
+
+Choose a local laptop profile.
+
+![Shadib, Nahil and Rian laptop profiles](docs/images/checkpoint-4/profiles.png)
+
+Keep recordings linked to their room and process them later.
+
+![Saved flights and room processing history](docs/images/checkpoint-4/recordings.png)
+
+Test and map controller inputs without connecting the drone.
+
+![Controller mapping and input tester](docs/images/checkpoint-4/controller-setup.png)
+
+</details>
 
 ## First-time setup
 
@@ -13,7 +54,7 @@ Run these while connected to the internet, before switching to the Tello Wi-Fi:
 ```bash
 git clone https://github.com/suddin1256/robotics-group-drone-project.git
 cd robotics-group-drone-project
-python3 bootstrap.py --hardware --vision --slam
+python3 bootstrap.py --hardware --vision --slam --deblur
 ```
 
 Setup detects the supported platform and downloads the dependencies and models. The SLAM build can take a while; fresh builds on other laptops still need testing. If it fails, use `--no-slam` for camera and vision testing until the build is fixed.
@@ -24,7 +65,17 @@ For later updates, stop the program and run:
 python3 update.py
 ```
 
-This downloads code updates and reruns setup when dependencies change. It stops if you have uncommitted changes so it does not overwrite your work.
+This follows the GitHub default checkpoint branch, installs changed dependencies and prepares the vision, mapping and local deblur models. It stops if you have local edits or unshared commits. Stay on normal internet Wi-Fi until setup finishes. Downloads and the SLAM build can take a while.
+
+If your clone is still on Checkpoint 3, switch once before using the new updater:
+
+```bash
+git fetch origin
+git switch --track origin/checkpoint-4
+python3 update.py
+```
+
+If `checkpoint-4` already exists locally, use `git switch checkpoint-4` instead. Keep local edits committed or stashed first. Installed environments, recordings and model weights are not stored in Git.
 
 ## Commands
 
@@ -36,11 +87,17 @@ python3 app.py
 
 The browser opens at http://127.0.0.1:8000. Nothing connects to the drone until you start a flight.
 
-1. Choose Shadib, Nahil, Rian, or enter your name. Shadib uses the existing Intel setup when available. Nahil and Rian use Depth Anything on Apple Silicon, with MiDaS on other hardware.
+The flight dashboard now has a command supervisor and a **Pause obstacle avoidance** button. Human input cancels autonomy until explicitly resumed. Current depth distances are not validated, so active avoidance blocks forward input when it cannot establish clearance. Pausing bypasses avoidance for manual control only. See [what the supervisor does and its current limits](docs/command-supervisor.md).
+
+With the indoor metric mapping models prepared, the dashboard also shows estimated distances, a rolling local occupancy map and scan viewpoint previews. Its distance test collects ten frames against a distance you measure with a tape measure. Unknown space stays blocked. These previews cannot move the drone and are not yet a shared room navigation map.
+
+1. Choose Shadib, Nahil, Rian, or enter your name. Profiles detect the laptop hardware. Prepared mapping models use indoor metric depth; older MiDaS and Nahil's ONNX depth mode remain available as alternatives.
 2. Create a room or open an existing room.
 3. Use **Add existing recording** to link a flight from `Documents/tello-recordings`, then **View & process** to open the current dashboard with SLAM and vision.
 4. For a new flight, choose **New recorded flight**, follow the Tello Wi-Fi instructions, and start. Land before ending the session. Its recording will appear in that room.
 5. Open **3D room view** to see the saved reconstruction and individual map captures.
+6. Open **Occupancy map** for 3D cells or a 2D height slice. Rebuild the room after adding flights, then refresh the saved occupancy.
+7. Use **Controller setup** in the sidebar to test or map a controller before flying.
 
 Rooms, recordings, and processing history stay in `.local/room_app`. Existing recordings stay in their original folders. These files are local and are not uploaded to GitHub. Back up the room folder and any linked recordings together.
 
@@ -138,6 +195,7 @@ This uses synthetic images and telemetry to check the dashboard and connections,
 ## What changed
 
 - Rian added two vision models: YOLO for object detection and segmentation, and MiDaS for relative depth.
+- Nahil added the faster ONNX Depth Anything option for supported Apple Silicon setups.
 - Worked on processing speed for Rian’s vision system by using a smaller YOLO model and running detection and depth separately.
 - Changed the original DIY driver to an adapted community Tello driver to access more telemetry and tools.
 - Added video and telemetry recording so the group can test using the same flights.
@@ -149,14 +207,15 @@ See [UPDATE_LOG.md](UPDATE_LOG.md) for more details.
 
 ## Issues / next to fix
 
-- The vision system is not fully optimized and can still be very laggy.
-- MiDaS cannot keep up with the full video frame rate on our current setup.
-- Relative depth is not a measured distance. We still need to test and improve distance estimates.
+- Live depth is still too slow and inaccurate for dependable obstacle avoidance on the tested Intel setup. A three-foot setting is a target, not a proven safety boundary.
+- With avoidance active, unvalidated or stale perception blocks forward input. Manual-only pause bypasses those checks; it does not make flight safe. Sideways, backward and vertical movement are not protected.
+- Automatic exploration, takeoff-height selection and return-to-launch are not implemented. At 40% battery autonomous input is stopped; the operator must return and land.
+- Relative depth is not a measured distance. Our metric model also overestimated the 1–5-foot references.
 - SLAM can lose tracking, and the floor-plan objects are not consistently accurate.
-- Telemetry units, coordinate axes, and timing need checking before we trust them for mapping.
+- Telemetry unit conventions were checked for prototype use; drift, coordinate alignment and timing still limit accuracy.
 - Telemetry and SLAM do not always agree. The map uses a visual fallback when they cannot be aligned.
 - We need more short, well-lit flight recordings with measured reference distances.
-- Setup and performance still need checking on each group member’s laptop.
+- Apple Silicon package availability and code paths are checked; full model performance and real flight still need teammate verification. The current ONNX package needs macOS 14 or newer. No identical frame-rate promise across laptops.
 
 ## Where things are
 

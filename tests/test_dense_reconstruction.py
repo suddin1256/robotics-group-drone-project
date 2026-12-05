@@ -22,6 +22,7 @@ class DenseChecks(unittest.TestCase):
         self.assertIsNone(reason);self.assertLess(fit['fit_error'],.01)
         np.testing.assert_allclose(fit['pose'],np.eye(4),atol=1e-4)
         self.assertGreater(np.count_nonzero(fit['depth']),10000)
+        self.assertLess(fit['reprojection_px'],.01)
         bad,_=pose_and_depth(obs,coordinates,np.random.default_rng(4).random(depth.shape).astype(np.float32),None,k,np.zeros(5));self.assertIsNone(bad)
     def test_similarity_scales_camera_translation_and_ranges(self):
         pose=np.eye(4);pose[:3,3]=[1,2,3]

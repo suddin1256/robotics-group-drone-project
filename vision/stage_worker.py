@@ -25,6 +25,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--stage', choices=['objects', 'depth'], required=True)
     parser.add_argument('--max-fps', type=float, default=15)
+    parser.add_argument('--threads',type=int,choices=[1,2],default=2)
     parser.add_argument('--depth-model', choices=['midas', 'depth-anything','metric-indoor'], default='midas',
                         help='depth stage only: MiDaS DPT-Hybrid or Depth Anything V2 Small (ONNX, CPU)')
     args = parser.parse_args()
@@ -51,7 +52,7 @@ def main():
         import cv2
         import numpy as np
         import torch
-        torch.set_num_threads(2)
+        torch.set_num_threads(args.threads)
         cv2.setNumThreads(1)
         device = 'mps' if torch.backends.mps.is_available() else 'cpu'
         def sync():
@@ -131,6 +132,8 @@ def main():
                             detections.append({'label': model.names[int(cls)], 'confidence': confidence,
                                                'polygon': polygon.tolist()})
                 source_stamp = stamp
+                from avoidance_evidence import objects_evidence
+                atomic_json(folder/'avoidance-objects.json',objects_evidence(detections,width,height,int(stamp*1e9)))
                 try:
                     metadata = json.loads((folder/'frame-sources'/f'{round(stamp*1e6)}.json').read_text())
                     source_stamp = metadata['source_stamp']
@@ -156,6 +159,8 @@ def main():
                     raw = result['predicted_depth'].squeeze().detach().cpu().numpy()
                     sync()
                 inference_seconds = time.monotonic() - start
+                from avoidance_evidence import depth_evidence
+                atomic_json(folder/'avoidance-depth.json',depth_evidence(metric_depth,int(stamp*1e9)))
                 render_start = time.monotonic()
                 raw = cv2.resize(raw, (width,height))
                 if structure is not None:

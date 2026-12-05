@@ -22,7 +22,7 @@ def registration(source,target,sd,td):
     gate=.04*radius;rng=np.random.default_rng(11);best=None
     # Reserve descriptor matches for an independent registration check.
     train=np.array([i for i in range(len(x)) if i%5]);held=np.array([i for i in range(len(x)) if not i%5])
-    for _ in range(200):
+    for _ in range(1500):
         ids=rng.choice(train,3,replace=False)
         if np.linalg.matrix_rank(x[ids]-x[ids].mean(0),tol=1e-7)<2:continue
         try:s,r,t=similarity(x[ids],y[ids])
@@ -32,12 +32,54 @@ def registration(source,target,sd,td):
         if best is None or good[train].sum()>best[0][train].sum():best=(good,s,r,t)
     if best is None:return None,'No consistent 3D transform'
     good,s,r,t=best
-    if good[train].sum()<12 or good[train].mean()<.65 or good[held].sum()<3 or good[held].mean()<.6:return None,'Geometric agreement failed; session kept separate'
+    # Descriptor matches contain outliers across flights. Require substantial
+    # independent support instead of assuming almost all matches are correct.
+    if good[train].sum()<20 or good[train].mean()<.3:return None,f'Insufficient training geometry: {good[train].sum()}/{len(train)} matching landmarks'
     try:s,r,t=similarity(x[train[good[train]]],y[train[good[train]]])
     except (ValueError,np.linalg.LinAlgError):return None,'Degenerate registration'
     errors=np.linalg.norm(s*x@r.T+t-y,axis=1)
-    if np.median(errors[held])>gate:return None,'Held-out alignment check failed'
-    return {'scale':s,'rotation':r,'translation':t,'matches':len(pairs),'inliers':int((errors<gate).sum()),'heldout_median_error':float(np.median(errors[held])),'threshold':gate},None
+    good=errors<gate
+    if good[held].sum()<6 or good[held].mean()<.25:return None,f'Independent geometry rejected: {good[held].sum()}/{len(held)} held-out landmarks'
+    supported=x[train[good[train]]];extent=np.linalg.svd(supported-supported.mean(0),compute_uv=False)
+    if len(extent)<2 or extent[1]<extent[0]*.05:return None,'Matching landmarks cover too narrow a region'
+    held_error=float(np.median(errors[held][good[held]]))
+    if held_error>gate*.7:return None,'Held-out alignment uncertainty too high'
+    return {'scale':s,'rotation':r,'translation':t,'matches':len(pairs),'inliers':int(good.sum()),'heldout_inliers':int(good[held].sum()),'heldout_total':len(held),'heldout_median_error':held_error,'threshold':gate,'correspondences':[pair for pair,ok in zip(pairs,good) if ok]},None
+
+def refine_alignments(aligned,items):
+    """Anchor-fixed joint similarity refinement from independently checked overlaps."""
+    edges=[];transforms=[dict(t) for _,_,t in aligned]
+    def apply(p,t):return t['scale']*p@t['rotation'].T+t['translation']
+    for i,(path,_,_) in enumerate(aligned):
+        if aligned[i][1].get('image_relocalized'):continue
+        a=items[path.name]
+        for j in range(i):
+            if aligned[j][1].get('image_relocalized'):continue
+            b=items[aligned[j][0].name]
+            match,_=registration(a[2],b[2],a[3],b[3])
+            if match is None:continue
+            pairs=np.asarray(match['correspondences'],int)
+            x=a[2][pairs[:,0]];y=b[2][pairs[:,1]]
+            error=np.median(np.linalg.norm(apply(x,transforms[i])-apply(y,transforms[j]),axis=1))
+            # A locally plausible match must also agree with the connected room.
+            if error>max(match['threshold']*transforms[j]['scale']*3,1e-6):continue
+            edges.append((i,j,x,y))
+    def cost(ts):return float(np.mean([np.mean(np.sum((apply(x,ts[i])-apply(y,ts[j]))**2,axis=1)) for i,j,x,y in edges])) if edges else 0.
+    before=cost(transforms);initial=[dict(t) for t in transforms]
+    for _ in range(12):
+        for i in range(1,len(transforms)):
+            source=[];target=[]
+            for a,b,x,y in edges:
+                if a==i:source.append(x);target.append(apply(y,transforms[b]))
+                elif b==i:source.append(y);target.append(apply(x,transforms[a]))
+            if not source:continue
+            try:s,r,t=similarity(np.concatenate(source),np.concatenate(target))
+            except (ValueError,np.linalg.LinAlgError):continue
+            if not .5<s/initial[i]['scale']<2:continue
+            transforms[i]=dict(transforms[i],scale=s,rotation=r,translation=t)
+    after=cost(transforms)
+    if after>before+1e-12:transforms=initial;after=before
+    return [(path,data,t) for (path,data,_),t in zip(aligned,transforms)],{'overlap_edges':len(edges),'error_before':float(np.sqrt(before)),'error_after':float(np.sqrt(after)),'anchor_fixed':True}
 
 def read_map(path):
     d=json.loads(path.read_text());p=np.asarray(d.get('points',[]),float).reshape(-1,3)
@@ -79,17 +121,43 @@ def rebuild(room):
             if anchor is None:anchor=key;transform={'scale':1.,'rotation':np.eye(3),'translation':np.zeros(3),'matches':0,'inliers':0,'heldout_median_error':0};reason=None
             else:
                 transform,reason=registration(dp,np.concatenate(target_points),ds,np.concatenate(target_desc)) if target_desc else (None,'Anchor lacks matching descriptors; reprocess its flight')
+                # Repeated landmarks in a merged descriptor pool can fail the
+                # uniqueness ratio test. Also search each connected flight alone.
+                if transform is None:
+                    candidates=[]
+                    for peer,peer_data,world in aligned:
+                        if peer_data.get('image_relocalized'):continue
+                        peer_item=next(item for file,item in maps if file.parent==peer)
+                        relative,_=registration(dp,peer_item[2],ds,peer_item[3])
+                        if relative is not None:
+                            candidates.append(dict(relative,scale=world['scale']*relative['scale'],rotation=world['rotation']@relative['rotation'],translation=world['scale']*world['rotation']@relative['translation']+world['translation']))
+                    if candidates:transform=max(candidates,key=lambda t:t['inliers']);reason=None
             if transform is None:deferred.append((path,(d,p,dp,ds,surface),reason));continue
             made_progress=True
             def apply(x):return transform['scale']*x@transform['rotation'].T+transform['translation']
             aligned.append((path.parent,d,transform))
-            clouds.append(apply(np.concatenate([p,surface])));target_points.append(apply(dp));target_desc.append(ds)
+            clouds.append(apply(np.concatenate([p,surface])))
+            if not d.get('image_relocalized'):target_points.append(apply(dp));target_desc.append(ds)
             route=np.asarray(d.get('cameras',[]),float).reshape(-1,3);paths.append({'map_id':key,'points':apply(route).tolist()})
-            rows.append({'map_id':key,'aligned':True,'landmarks':len(p),'surface_samples':len(surface),'transform':{k:(v.tolist() if isinstance(v,np.ndarray) else v) for k,v in transform.items()}})
+            rows.append({'map_id':key,'aligned':True,'landmarks':len(p),'surface_samples':len(surface),'recovery':d.get('recovery'),'tracking':{k:d.get(k) for k in ['processed_frames','tracked_frames','untracked_frames','tracking_losses','image_width','image_height','mean_feed_seconds']},'transform':{k:(v.tolist() if isinstance(v,np.ndarray) else v) for k,v in transform.items()}})
         if not made_progress:
-            rows.extend({'map_id':path.parent.name,'aligned':False,'reason':reason} for path,item,reason in deferred)
+            rows.extend({'map_id':path.parent.name,'aligned':False,'reason':reason,'tracking':{k:item[0].get(k) for k in ['processed_frames','tracked_frames','untracked_frames','tracking_losses','image_width','image_height','mean_feed_seconds']}} for path,item,reason in deferred)
             break
         pending=[(path,item) for path,item,reason in deferred]
+    aligned,refinement=refine_alignments(aligned,{path.parent.name:item for path,item in maps})
+    try:
+        from room_bundle import refine_overlap
+        aligned,bundle=refine_overlap(aligned,{path.parent.name:item for path,item in maps})
+    except Exception as error:
+        bundle={'state':'unavailable','reason':str(error)}
+    clouds=[];paths=[]
+    for path,d,t in aligned:
+        item=next(item for file,item in maps if file.parent==path)
+        def apply(x):return t['scale']*x@t['rotation'].T+t['translation']
+        # Reused localization landmarks are not independent geometry votes.
+        if not d.get('image_relocalized'):clouds.append(apply(np.concatenate([np.asarray(d['points']),item[4]])))
+        paths.append({'map_id':path.name,'points':apply(np.asarray(d.get('cameras',[]),float).reshape(-1,3)).tolist()})
+        next(row for row in rows if row['map_id']==path.name)['transform']={k:(v.tolist() if isinstance(v,np.ndarray) else v) for k,v in t.items()}
     cloud=np.concatenate(clouds) if clouds else np.empty((0,3));cloud=cloud[np.isfinite(cloud).all(axis=1)]
     voxel=0.;evidence=[]
     if len(cloud):
@@ -103,12 +171,15 @@ def rebuild(room):
         evidence=[[*v[0]/v[1],len(v[2])] for v in cells.values()]
         if len(evidence)>18000:evidence=evidence[::int(np.ceil(len(evidence)/18000))]
     result={'state':'ready' if evidence else 'waiting','updated':time.time(),'anchor_id':anchor,'units':'arbitrary anchor-map units','points':evidence,'paths':paths,'sessions':rows,'voxel_size':voxel,'aligned_maps':sum(x['aligned'] for x in rows),'separate_maps':sum(not x['aligned'] for x in rows),'note':'Experimental observed surfaces. Repeated-session support is not occupancy probability. Blank space is unknown; metric scale and clearance are not verified.'}
+    result['alignment_refinement']=refinement
+    result['overlap_bundle_adjustment']=bundle
     # The sparse view stays usable when the optional dense dependencies are absent.
     if aligned and voxel>0 and any((path/'source.json').exists() for path,_,_ in aligned):
         try:
             from dense_reconstruction import reconstruct
             dense,semantics=reconstruct(room,aligned,max(voxel*2,1e-5))
             result['dense']=dense;result['semantic_points']=semantics[::max(1,int(np.ceil(len(semantics)/12000)))]
+            for row in rows:row['integrated_depth_frames']=sum(frame['map_id']==row['map_id'] for frame in dense.get('frames',[]))
         except ImportError as error:result['dense']={'state':'unavailable','reason':str(error),'planning_ready':False}
         except Exception as error:
             import traceback;traceback.print_exc()

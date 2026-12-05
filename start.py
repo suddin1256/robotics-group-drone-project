@@ -12,6 +12,9 @@ from project_config import CORE, fingerprint, host_platform, pixi_executable, re
 ROOT = Path(__file__).resolve().parent
 
 def plan(args):
+    offline=bool(getattr(args,'bag',None) or getattr(args,'demo',False) or getattr(args,'replay',None))
+    perception=getattr(args,'live_perception','auto')
+    lean=perception=='lean' or (perception=='auto' and not offline and getattr(args,'depth_model','midas')=='metric-indoor')
     ros = Path.home() / 'Documents/tello-ros2' if args.reuse_existing else ROOT / 'ros'
     portable = not args.reuse_existing and (getattr(args, 'portable', False) or read_state() is not None)
     manifest = CORE if portable else ros / 'pixi.toml'
@@ -37,6 +40,8 @@ def plan(args):
         if args.enable_flight: source += ['--enable-flight']
     jobs = [('source', source),
             ('bridge', run + [str(ROOT / 'ros/slam_frame_bridge.py')]),
+            ('supervisor',run+[str(ROOT/'ros/command_supervisor.py')]),
+            ('avoidance',run+[str(ROOT/'ros/avoidance_bridge.py')]),
             ('dashboard', run + [str(ROOT / 'ros/flight_dashboard.py')])]
     if not args.no_slam:
         command = [executable,'run','--manifest-path',str(slam_manifest),str(binary)]
@@ -48,13 +53,19 @@ def plan(args):
         if mode == 'combined':
             jobs.append(('vision',[python,str(ROOT/'vision/worker.py')]))
         else:
-            jobs.append(('vision',[python,str(ROOT/'vision/stage_worker.py'),'--stage','objects']))
+            objects=[python,str(ROOT/'vision/stage_worker.py'),'--stage','objects']
+            if lean:objects+=['--threads','1','--max-fps','4']
+            jobs.append(('vision',objects))
             if mode == 'split':
-                depth = [python,str(ROOT/'vision/stage_worker.py'),'--stage','depth']
-                if getattr(args,'depth_model','midas') != 'midas':
-                    depth[2:2] = ['--depth-model',args.depth_model]
+                if getattr(args,'depth_model','midas')=='metric-indoor':
+                    depth=[python,str(ROOT/'vision/live_range_worker.py'),'--input-size',str(getattr(args,'metric_depth_input_size',266))]
+                    jobs.append(('local_mapping',[python,str(ROOT/'vision'/('live_occupancy_worker.py' if lean else 'live_mapping_worker.py'))]))
+                    jobs.append(('scan_preview',run+[str(ROOT/'ros/exploration_preview.py')]))
+                else:
+                    depth = [python,str(ROOT/'vision/stage_worker.py'),'--stage','depth']
+                    if getattr(args,'depth_model','midas') != 'midas':depth[2:2] = ['--depth-model',args.depth_model]
                 jobs.append(('depth',depth))
-            if not args.no_slam:
+            if not args.no_slam and not lean:
                 jobs.append(('floorplan',[python,str(ROOT/'vision/floorplan_worker.py')]))
     if getattr(args,'record',False):
         destination=Path(args.record_dir).expanduser() if getattr(args,'record_dir',None) else Path.home()/'Documents/tello-recordings'/time.strftime('flight_%Y%m%d_%H%M%S')
@@ -62,6 +73,9 @@ def plan(args):
                                  '-s','mcap','-o',str(destination),
                                  '/tello/image_raw','/tello/preview/compressed','/tello/telemetry',
                                  '/tello/control_status','/tello/manual_control','/tello/flight_data',
+                                 '/tello/manual_intent','/tello/autonomy_intent','/tello/scan_intent',
+                                 '/tello/supervisor_settings','/tello/supervisor_status','/tello/avoidance_observation','/tello/autonomy_cancel',
+                                 '/tello/local_occupancy','/tello/scan_status',
                                  '/tello/raw_log','/tello/raw_log_packets','/tello/imu_unverified','/tello/odometry_unverified',
                                  '/tello/battery','/tello/image_metadata','/tello/capabilities','/tello/tools']))
     return jobs, binary
@@ -85,6 +99,10 @@ def main():
     p.add_argument('--no-slam', action='store_true')
     p.add_argument('--vision', action='store_true', help='Optional V4 segmentation and relative depth')
     p.add_argument('--map-fusion', choices=['off','adaptive'], default='off',help='Experimental aligned position blend for mapping only; default off')
+    p.add_argument('--metric-depth-input-size',type=int,choices=[196,266,518],default=266,
+                   help='Indoor metric depth input target; 518 is slower and intended for stationary accuracy checks')
+    p.add_argument('--live-perception',choices=['auto','lean','full'],default='auto',
+                   help='Auto uses lean metric perception for live flights; full labels remain available in recorded processing')
     p.add_argument('--vision-mode', choices=['split','objects-only','combined'], default='split',
                    help='Independent YOLO/depth by default; combined retains original V4 behavior')
     p.add_argument('--depth-model', choices=['midas','depth-anything','metric-indoor'], default='midas',
@@ -152,8 +170,10 @@ def main():
     (work/'live'/'floorplan.json').unlink(missing_ok=True)
     (work/'live'/'metric-telemetry.json').unlink(missing_ok=True)
     for name in ['map.json','telemetry.json','frame.bin','video.jpg','preview.jpg','vision.jpg','vision-status.json','playback.json',
-                 'depth.jpg','depth-status.json','slam-status.json','slam-input.bin','slam-input.done',
-                 'driver-data.json','image-metadata.json','comparison.json']:
+                 'depth.jpg','depth-status.json','structure.jpg','structure-status.json','slam-status.json','slam-input.bin','slam-input.done',
+                 'driver-data.json','image-metadata.json','comparison.json','supervisor-status.json',
+                 'avoidance-status.json','avoidance-objects.json','avoidance-depth.json','range-status.json','range-grid.json',
+                 'local-occupancy.json','scan-preview.json','scan-status.json','live-scene.json','distance-test-request.json','distance-test-status.json']:
         (work/'live'/name).unlink(missing_ok=True)
     domain=args.domain_id if args.domain_id is not None else (43 if args.bag else 42)
     env = dict(os.environ, TELLO_RUNTIME_DIR=str(work/'live'), ROS_DOMAIN_ID=str(domain))
@@ -173,6 +193,7 @@ def main():
     env['TELLO_DASHBOARD_PORT'] = str(args.port)
     env.setdefault('HF_HUB_OFFLINE', '1')
     env.setdefault('TRANSFORMERS_OFFLINE', '1')
+    env.setdefault('PYTORCH_ENABLE_MPS_FALLBACK','1')
     children=[]; handles=[]
     (ROOT/'logs').mkdir(exist_ok=True)
     (ROOT/'logs/ros').mkdir(exist_ok=True)
@@ -202,7 +223,7 @@ def main():
                 break
             for name, child in children:
                 if name in failed_optional: continue
-                if child.poll() is not None and name in {'vision','depth','floorplan'}:
+                if child.poll() is not None and name in {'vision','depth','floorplan','local_mapping','scan_preview'}:
                     print(f'{name} worker exited; camera/control continue. See its log.', flush=True)
                     failed_optional.add(name)
                     continue

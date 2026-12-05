@@ -23,6 +23,13 @@ class PerformanceModes(unittest.TestCase):
         self.assertEqual(jobs['depth'][-1],'depth')
         self.assertNotIn('--max-fps',jobs['vision'])
 
+    def test_metric_range_is_separate_from_scene_labeling(self):
+        jobs=dict(start.plan(self.args(depth_model='metric-indoor'))[0])
+        self.assertIn(str(ROOT/'vision/live_range_worker.py'),jobs['depth'])
+        self.assertIn('local_mapping',jobs);self.assertIn('scan_preview',jobs)
+        depth=dict(start.plan(self.args(depth_model='metric-indoor',metric_depth_input_size=518))[0])['depth']
+        self.assertEqual(depth[depth.index('--input-size')+1],'518')
+
     def test_depth_model_defaults_to_midas_and_passes_choice(self):
         jobs,_=start.plan(self.args())
         self.assertNotIn('--depth-model',dict(jobs)['depth'])
@@ -30,6 +37,15 @@ class PerformanceModes(unittest.TestCase):
         depth=dict(jobs)['depth']
         self.assertEqual(depth[depth.index('--depth-model')+1],'depth-anything')
         self.assertEqual(depth[-1],'depth')
+
+    def test_live_metric_defaults_to_lean_without_duplicate_scene_models(self):
+        jobs=dict(start.plan(self.args(bag=None,depth_model='metric-indoor'))[0])
+        self.assertIn(str(ROOT/'vision/live_occupancy_worker.py'),jobs['local_mapping'])
+        self.assertIn('--threads',jobs['vision']);self.assertNotIn('floorplan',jobs)
+        self.assertIn('slam',jobs);self.assertIn('supervisor',jobs);self.assertIn('avoidance',jobs)
+        full=dict(start.plan(self.args(bag=None,depth_model='metric-indoor',live_perception='full'))[0])
+        self.assertIn(str(ROOT/'vision/live_mapping_worker.py'),full['local_mapping'])
+        self.assertIn('floorplan',full)
 
     def test_depth_model_requires_split_vision(self):
         for extra in ([],['--vision','--vision-mode','objects-only']):

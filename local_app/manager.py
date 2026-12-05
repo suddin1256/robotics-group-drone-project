@@ -22,6 +22,7 @@ class Manager:
         self.closing=False;self.rebuild_process=None;self.last_rebuild=0
         self.pending_rooms=set();self.snapshot_versions={}
         self.preparation=None
+        self.preparation_kind='mapping'
         self.batch_process=None;self.batch_room=None
         with store.connect() as db:db.execute("UPDATE sessions SET state='interrupted',ended=?,error='App restarted; saved data retained.' WHERE state IN ('starting','running','stopping')",(time.time(),))
         self.thread=threading.Thread(target=self.monitor,daemon=True);self.thread.start()
@@ -107,7 +108,7 @@ class Manager:
             return result
     def mapping_setup_state(self):
         ready=(ROOT/'vision/models/mapping-ready.json').exists()
-        process=self.preparation
+        process=self.preparation if self.preparation_kind=='mapping' else None
         result={'ready':ready,'state':'running' if process and process.poll() is None else 'failed' if process and process.returncode else 'ready' if ready else 'not prepared'}
         log=ROOT/'logs/mapping-setup.log'
         result['log']=log.read_text(errors='replace')[-3000:] if log.exists() else ''
@@ -116,14 +117,32 @@ class Manager:
         with self.lock:
             if self.batch_process and self.batch_process.poll() is None:raise ValueError('Stop the room build before changing models.')
             if self.active:raise ValueError('End the current session before preparing models.')
-            if self.preparation and self.preparation.poll() is None:return self.mapping_setup_state()
+            if self.preparation and self.preparation.poll() is None:
+                if self.preparation_kind=='mapping':return self.mapping_setup_state()
+                raise ValueError('Wait for the other model preparation to finish.')
             python=ROOT/'vision/.venv/bin/python'
             if not python.exists():raise ValueError('Run the first-time laptop setup before preparing mapping models.')
             log=ROOT/'logs/mapping-setup.log';log.parent.mkdir(exist_ok=True)
             env=os.environ.copy();env['TMPDIR']=str(ROOT/'.tmp');env['PATH']=os.pathsep.join([str(ROOT/'.tools'),str(Path.home()/'.pixi/bin'),env.get('PATH','')]);env['PIXI_CACHE_DIR']=str(ROOT/'.cache/pixi')
             env.pop('HF_HUB_OFFLINE',None);env.pop('TRANSFORMERS_OFFLINE',None)
+            self.preparation_kind='mapping'
             with log.open('w') as stream:self.preparation=subprocess.Popen([str(python),str(ROOT/'scripts/setup_mapping.py')],cwd=ROOT,env=env,stdout=stream,stderr=subprocess.STDOUT)
             return self.mapping_setup_state()
+    def deblur_setup_state(self):
+        ready=all((ROOT/'vision/models'/name).is_file() for name in ['deblur-ready.json','nafnet-gopro-width32.pth'])
+        process=self.preparation if self.preparation_kind=='deblur' else None
+        log=ROOT/'logs/deblur-setup.log'
+        return {'ready':ready,'state':'running' if process and process.poll() is None else 'failed' if process and process.returncode else 'ready' if ready else 'not prepared','log':log.read_text(errors='replace')[-3000:] if log.exists() else ''}
+    def prepare_deblur(self):
+        with self.lock:
+            if self.active or (self.batch_process and self.batch_process.poll() is None):raise ValueError('End flight/playback and room building before preparing models.')
+            if self.preparation and self.preparation.poll() is None:raise ValueError('Wait for model preparation to finish.')
+            python=ROOT/'vision/.venv/bin/python'
+            if not python.is_file():raise ValueError('Run laptop vision setup first.')
+            log=ROOT/'logs/deblur-setup.log';log.parent.mkdir(exist_ok=True);(ROOT/'.tmp').mkdir(exist_ok=True)
+            env=os.environ.copy();env['TMPDIR']=str(ROOT/'.tmp');self.preparation_kind='deblur'
+            with log.open('w') as stream:self.preparation=subprocess.Popen([str(python),str(ROOT/'vision/deblur.py')],cwd=ROOT,env=env,stdout=stream,stderr=subprocess.STDOUT)
+            return self.deblur_setup_state()
     def room_build_state(self,room_id):
         path=self.store.root/'rooms'/room_id/'room-build.json'
         try:state=json.loads(path.read_text())
@@ -133,8 +152,9 @@ class Manager:
         log=path.with_name('room-build.log')
         state['log']=log.read_text(errors='replace')[-4500:] if log.exists() else ''
         return state
-    def start_room_build(self,room_id,profile_id,force=False):
+    def start_room_build(self,room_id,profile_id,force=False,quality='standard',deblur=False):
         with self.lock:
+            if quality not in {'standard','detail'}:raise ValueError('Unknown room image quality')
             self.store.one('rooms',room_id);profile=self.store.one('profiles',profile_id)
             if self.active:raise ValueError('End the current flight/playback before building the room.')
             if self.batch_process and self.batch_process.poll() is None:raise ValueError('A room build is already running.')
@@ -144,6 +164,8 @@ class Manager:
             if not self.store.rows('SELECT id FROM recordings WHERE room_id=?',(room_id,)):raise ValueError('Add recordings to this room first.')
             python=ROOT/'vision/.venv/bin/python';folder=self.store.root/'rooms'/room_id
             command=[str(python),str(ROOT/'scripts/build_room.py'),'--store',str(self.store.root),'--room',room_id,'--profile',profile_id]
+            command+=['--quality',quality]
+            if deblur:command+=['--deblur']
             if profile_settings(profile['name'])['reuse_existing']:command+=['--reuse-existing']
             if force:command+=['--force']
             env=os.environ.copy();env['PATH']=os.pathsep.join([str(ROOT/'.tools'),str(Path.home()/'.pixi/bin'),env.get('PATH','')]);env['TMPDIR']=str(ROOT/'.tmp');env['PIXI_CACHE_DIR']=str(ROOT/'.cache/pixi');env.update(OMP_NUM_THREADS='2',OPENBLAS_NUM_THREADS='1')

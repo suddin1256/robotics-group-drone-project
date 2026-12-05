@@ -1,5 +1,7 @@
 # Separate Python 3.12 environment; compatibility baseline, not a full lockfile.
 numpy==1.26.4
+scipy==1.13.1
+requests>=2.32.3,<3
 torch==2.2.2
 torchvision==0.17.2
 transformers==4.46.3

@@ -14,9 +14,12 @@ class BackgroundRoomTests(unittest.TestCase):
             process=Mock(pid=12345);process.poll.return_value=None
             try:
                 with patch.object(manager,'mapping_setup_state',return_value={'ready':True}),patch('local_app.manager.subprocess.Popen',return_value=process) as launch:
-                    result=manager.start_room_build(room['id'],profile['id'])
+                    with self.assertRaises(ValueError):manager.start_room_build(room['id'],profile['id'],quality='unknown')
+                    result=manager.start_room_build(room['id'],profile['id'],quality='detail',deblur=True)
                     self.assertEqual(result['state'],'queued')
                     command=launch.call_args.args[0];self.assertTrue(any('build_room.py' in x for x in command));self.assertNotIn('--enable-flight',command)
+                    self.assertEqual(command[command.index('--quality')+1],'detail')
+                    self.assertIn('--deblur',command)
                     with self.assertRaises(ValueError):manager.start(room['id'],profile['id'],'replay')
                     with self.assertRaises(ValueError):manager.start_room_build(room['id'],profile['id'])
                     with patch('local_app.manager.os.killpg') as kill:

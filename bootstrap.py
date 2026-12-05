@@ -51,6 +51,7 @@ def main():
     parser.add_argument('--vision', action='store_true', help='Install V4 packages and cache model weights')
     parser.add_argument('--hardware', action='store_true', help='Install TelloPy for direct drone access')
     parser.add_argument('--slam', action='store_true', help='Experimental pinned Stella source build (can take a while)')
+    parser.add_argument('--deblur',action='store_true',help='Prepare local AI deblurring for optional offline recovery; includes vision')
     parser.add_argument('--check', action='store_true', help='Report dependency status without installing')
     parser.add_argument('--dry-run', action='store_true', help='Describe platform/features without installing')
     args = parser.parse_args()
@@ -63,11 +64,14 @@ def main():
         features.add('hardware')
     if args.slam:
         features.add('slam')
+    if args.deblur:features.update({'vision','deblur'})
     print('Platform:', host, '| Features:', ', '.join(sorted(features)))
     if args.dry_run:
         return 0
     if args.check:
         matches = previous.get('platform') == host and previous.get('fingerprint') == fingerprint(features, host)
+        if 'vision' in features:matches=matches and (ROOT/'vision/models/mapping-ready.json').is_file() and (ROOT/'vision/models/yolo11n-seg.pt').is_file()
+        if 'deblur' in features:matches=matches and (ROOT/'vision/models/deblur-ready.json').is_file() and (ROOT/'vision/models/nafnet-gopro-width32.pth').is_file()
         print('Dependencies current.' if matches else 'Setup missing or dependencies changed. Run python3 bootstrap.py again.')
         return 0 if matches else 1
     pixi = install_pixi(host)
@@ -99,10 +103,12 @@ def main():
         marker.write_text(host)
         # Setup is online; normal runs will use the cache offline.
         env = dict(os.environ)
+        env.setdefault('PYTORCH_ENABLE_MPS_FALLBACK','1')
         env.pop('HF_HUB_OFFLINE', None)
         env.pop('TRANSFORMERS_OFFLINE', None)
         run([python, ROOT / 'vision/worker.py', '--prepare'], env=env)
         run([python, ROOT / 'vision/prepare_mapping.py'], env=env)
+        if 'deblur' in features:run([python,ROOT/'vision/deblur.py'],env=env)
         if 'slam' in features:run([python, ROOT / 'scripts/build_octomap.py'],env=env)
     STATE.parent.mkdir(exist_ok=True)
     temporary = STATE.with_suffix('.tmp')

@@ -1,5 +1,29 @@
 # Update log
 
+## December 5, 2026 — Checkpoint 4
+
+- Added Bluetooth controller support for manual recovery and flight control.
+- Added guided controller mapping, an Xbox-style diagram and an input tester.
+- Added a hold-to-move button and a deliberate motor-arming gesture.
+- Added a command supervisor that gives human input priority.
+- Started testing autonomy and obstacle stopping; autonomous exploration is still disabled.
+- Added 2D and 3D occupancy views for saved rooms and a live local grid preview.
+- Added local NAFNet AI deblurring for optional post-flight frame recovery.
+- Improved cross-flight alignment, floor orientation, photo textures and tentative object labels.
+- Added higher-detail SLAM processing and tracking statistics for recordings.
+- Added tape-measure depth tests. The tests exposed inaccurate distances and slow processing.
+- Made live processing lighter and kept heavy room processing for after flights.
+- Added clearer messages explaining why forward movement is blocked.
+- Updated setup and model downloads for Intel and Apple Silicon laptops.
+- Added screenshots of the app, controller setup, room maps and recordings.
+
+Still to fix:
+
+- Depth estimates and map alignment are not reliable enough for safe autonomous flight.
+- The three-foot target is not validated collision protection. Unknown or stale range blocks forward input.
+- Automatic exploration, takeoff and return to the launch point are not implemented. At 40% battery autonomy stops; return and landing are manual.
+- Apple Silicon model runtime and flight need a teammate test; local tests here ran on Intel.
+
 ## November 21, 2026 — Checkpoint 3: TelloTubby
 
 - Added the eight-second prototype welcome; click anywhere to dismiss it.

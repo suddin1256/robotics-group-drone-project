@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict');
+const {occupancyGeometry}=require('../local_app/web/occupancy.js');
+const grid={resolution:1,units:'arbitrary',cells:[{cell:[0,0,0],state:'occupied_candidate'},{cell:[0,1,0],state:'free_candidate'},{cell:[1,1,0],state:'unknown'},{cell:[NaN,1,0],state:'free_candidate'}]};
+const floor={state:'estimated',origin:[0,0,1],basis:[[1,0,0],[0,0,1],[0,1,0]]};
+const result=occupancyGeometry(grid,{floor},{paths:[{points:[[0,2,1],[0,4,1]]}]});
+assert.equal(result.cells.length,3);assert.equal(result.averageHeight,3);
+assert.deepEqual(result.cells[0].point,[.5,-.5,.5]);
+assert.equal(result.cells[2].state,'unknown');assert.equal(result.floorEstimated,true);
+assert.equal(result.units,'arbitrary');assert.equal(result.hasCameraHeight,true);
+assert.equal(occupancyGeometry({},null,null).cells.length,0);
+assert.equal(occupancyGeometry(grid,null,null).floorEstimated,false);
+assert.equal(occupancyGeometry(grid,null,null).hasCameraHeight,false);
+console.log('Occupancy cell state, floor transform, camera height and missing-data tests passed');

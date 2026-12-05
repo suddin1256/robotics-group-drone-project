@@ -72,3 +72,39 @@ obstacles or free space, and no walls or metric dimensions are inferred.
 YOLO labels, telemetry fusion and depth reconstruction are future work.
 The display replaces its data on each SLAM update, including resets, rather
 than accumulating inconsistent coordinates from different maps.
+
+
+### Bluetooth controller override
+
+Start `python3 app.py`, then choose **Controller setup** in the TelloTubby sidebar. The standalone tester does not start a flight session or connect to the drone. The same tester is also available in the flight dashboard.
+
+For PocketPad or other nonstandard Bluetooth HID devices, open **Controller setup and input tester** in the flight dashboard. Setup disables flight controls. Press a controller button to expose the device to the browser, select the device, and click **Start guided mapping**. Center the sticks, then follow seven prompts: left stick right/up, right stick right/up, hold-to-move button, hover/manual takeover button, and land button. Release all controls between prompts. Axis order, inversion and small center offsets are learned automatically. Each axis and button must be distinct. Advanced numeric editing remains available.
+
+The Xbox-style diagram shows the logical assignments and lights up when inputs are pressed; stick indicators follow the mapped axes. Its test-only output never enters the flight command path. Test the diagram, click **Save device layout**, close setup, center the sticks and release buttons, then enable controls and controller override. Incomplete or unsaved custom mappings cannot control flight.
+
+Saved layouts stay in this browser's local storage, associated with the device name and axis/button counts. Legacy name-only mappings remain readable when compatible. Choose an Xbox/PlayStation device reported as standard by the browser to use its automatic standard layout. Unknown HID layouts require custom mapping. Changing devices or reconnecting disables controls. Clearing browser storage or changing browser/dashboard origin requires setup again. Verify custom controls with the drone powered off before a flight.
+
+When the flight dashboard opens inside TelloTubby, it imports the app's saved controller layouts through a restricted local parent/iframe message exchange. Saving in the embedded dashboard also updates the app's browser storage. Open a new dashboard session after changing layouts in the standalone tester. Directly opening a separate `start.py` dashboard has its own browser storage; use its built-in setup if it has not already imported a layout from the app.
+
+Pair a standard Xbox or PlayStation style controller in macOS Bluetooth settings. Open the live dashboard, press a controller button so the browser detects it, enable controls, and check Enable controller override. This uses the browser Gamepad API; unknown layouts are ignored.
+
+Hold LB/L1 for movement. Left stick controls height and yaw; right stick controls forward/backward and sideways movement. Sticks have a dead zone and use the selected keyboard speed, rather than proportional throttle. B/Circle requests hover; Y/Triangle requests landing. Motor arming is available through the dashboard, keyboard, or deliberate stick gesture below.
+
+Controller motor arming also uses a two-second gesture: while grounded with fresh driver status, hold the mapped movement-enable button and move both sticks down and inward (left stick down-right, right stick down-left). The gesture sends the existing `toggle_flight` motor-arm request once and suppresses movement. It does not automatically climb. Release and center the sticks after the request; the driver has its existing two-second arming phase. Then hold movement-enable and gently push the left stick up to request manual lift. Driver battery, telemetry and `--enable-flight` checks remain in effect. The gesture is blocked without fresh grounded status and must be restarted if interrupted. Hover/Land takes priority. The standalone tester previews the gesture without sending any flight request.
+
+Hover is a tap-to-neutral input, not a button that must be held. It clears commanded movement and requires centered sticks before controller movement resumes. Onboard stabilization can still drift; this is not a separately verified position hold or autonomous hold mode. During the driver's arming phase, Hover cancels arming and requests landing. The movement-enable shoulder/trigger is the hold button.
+
+Keyboard movement takes priority. Center sticks and release buttons after enabling controls or using keyboard/action controls. Controller disconnect or dashboard focus loss disables controls. Existing server input timeout remains in effect. Playback cannot send flight input. Controller operation still needs verification with a physical controller on each laptop.
+# Checkpoint 4 screenshots
+
+These are saved prototype results, not verified geometry or navigation clearance.
+
+![Local laptop profiles](images/checkpoint-4/profiles.png)
+
+![Saved recordings linked to a room](images/checkpoint-4/recordings.png)
+
+![Controller setup and input tester](images/checkpoint-4/controller-setup.png)
+
+![Photo-textured room view with tentative object labels](images/checkpoint-4/room-reconstruction.png)
+
+![Saved occupancy height slice](images/checkpoint-4/occupancy-map.png)

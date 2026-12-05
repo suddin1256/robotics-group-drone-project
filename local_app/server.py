@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 from .store import Store
 from .manager import Manager,ROOT,profile_settings
 from .recordings import inventory,scan
+from .controller_page import controller_page
 
 WEB=Path(__file__).with_name('web')
 
@@ -28,12 +29,16 @@ class Handler(BaseHTTPRequestHandler):
         if not self.host_ok():self.respond({'error':'Local host required'},403);return
         path=urlparse(self.path).path;store=self.server.store
         try:
+            if path=='/controller-setup':
+                self.send_bytes(controller_page(),'text/html; charset=utf-8');return
+            if path=='/controller_setup.js':
+                self.send_bytes((ROOT/'ros/controller_setup.js').read_bytes(),'application/javascript; charset=utf-8');return
             if path=='/api/state':
                 profiles=store.rows('SELECT * FROM profiles ORDER BY created')
                 for p in profiles:p['settings']=profile_settings(p['name'])
                 rooms=store.rows('SELECT rooms.*, (SELECT count(*) FROM recordings WHERE room_id=rooms.id) AS flights,(SELECT count(*) FROM maps WHERE room_id=rooms.id) AS maps FROM rooms ORDER BY created DESC')
                 background=self.server.manager.room_build_state(self.server.manager.batch_room) if self.server.manager.batch_room else None
-                self.respond({'profiles':profiles,'rooms':rooms,'active':self.server.manager.state(),'background_build':background,'mapping_setup':self.server.manager.mapping_setup_state(),'storage':str(store.root),'token':self.server.token});return
+                self.respond({'profiles':profiles,'rooms':rooms,'active':self.server.manager.state(),'background_build':background,'mapping_setup':self.server.manager.mapping_setup_state(),'deblur_setup':self.server.manager.deblur_setup_state(),'storage':str(store.root),'token':self.server.token});return
             if path=='/api/discover':
                 found=[];folder=Path.home()/'Documents/tello-recordings'
                 for p in sorted(folder.glob('*'),reverse=True):
@@ -46,17 +51,17 @@ class Handler(BaseHTTPRequestHandler):
                 room=store.one('rooms',parts[2]);room['recordings']=store.rows('SELECT * FROM recordings WHERE room_id=? ORDER BY created DESC',(room['id'],));room['sessions']=store.rows('SELECT * FROM sessions WHERE room_id=? ORDER BY created DESC',(room['id'],));room['maps']=store.rows('SELECT * FROM maps WHERE room_id=? ORDER BY updated DESC',(room['id'],));room['build']=self.server.manager.room_build_state(room['id']);self.respond(room);return
             if len(parts)==4 and parts[:2]==['api','room-map']:
                 store.one('rooms',parts[2]);name=parts[3]
-                if name not in {'room-map.json','reconstruction.log','room-mesh.json','room-mesh.ply','room-surfaces.ply','occupancy.json','reconstruction-status.json','room.ot'}:raise ValueError('Unknown artifact')
+                if name not in {'room-map.json','reconstruction.log','room-mesh.json','room-mesh.ply','room-surfaces.ply','occupancy.json','reconstruction-status.json','room.ot','room-texture.jpg'}:raise ValueError('Unknown artifact')
                 f=store.root/'rooms'/parts[2]/name
                 if not f.exists():self.respond({'state':'waiting','points':[],'sessions':[]});return
-                self.send_bytes(f.read_bytes(),'application/json' if name.endswith('.json') else 'text/plain');return
+                self.send_bytes(f.read_bytes(),'application/json' if name.endswith('.json') else 'image/jpeg' if name.endswith('.jpg') else 'text/plain');return
             if len(parts)==4 and parts[:2]==['api','map']:
                 item=store.one('maps',parts[2]);name=parts[3]
                 if name not in {'map.json','floorplan.json'}:raise ValueError('Unknown artifact')
                 f=Path(item['path'])/name;self.send_bytes(f.read_bytes(),'application/json');return
             if len(parts)==3 and parts[:2]==['api','log']:
                 row=store.one('sessions',parts[2]);self.respond({'log':Path(row['log']).read_text(errors='replace')[-14000:]});return
-            if path in {'/','/app.js','/app.css'}:
+            if path in {'/','/app.js','/app.css','/controller_profiles.js','/occupancy.js'}:
                 f=WEB/('index.html' if path=='/' else path[1:]);body=f.read_bytes()
                 if path=='/':body=body.replace(b'__APP_TOKEN__',self.server.token.encode())
                 self.send_bytes(body,mimetypes.guess_type(str(f))[0] or 'text/plain');return
@@ -87,7 +92,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/stop':manager.stop(d.get('landed') is True);result={'ok':True}
             elif path=='/api/land':manager.request_land();result={'requested':True}
             elif path=='/api/prepare-mapping':result=manager.prepare_mapping()
-            elif path=='/api/build-room':result=manager.start_room_build(d['room_id'],d['profile_id'],d.get('force') is True)
+            elif path=='/api/prepare-deblur':result=manager.prepare_deblur()
+            elif path=='/api/build-room':result=manager.start_room_build(d['room_id'],d['profile_id'],d.get('force') is True,d.get('quality','standard'),d.get('deblur') is True)
             elif path=='/api/cancel-room-build':manager.cancel_room_build(d['room_id']);result={'requested':True}
             elif path=='/api/rebuild':store.one('rooms',d['room_id']);manager.rebuild(d['room_id'],force=True);result={'requested':True}
             else:raise ValueError('Unknown action')

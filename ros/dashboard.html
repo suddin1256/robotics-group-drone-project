@@ -24,6 +24,22 @@ body.low-battery h2{color:#fff}
 button{color:white;background:#414d63;border:0;border-radius:6px;
 padding:10px;margin:3px;cursor:pointer}
 pre{white-space:pre-wrap}
+.controller-panel{max-width:780px;margin:12px 0;padding:18px;border:1px solid #61748c;border-radius:12px;background:#182438}
+.controller-diagram{display:block;width:100%;max-width:650px;height:auto;margin:12px auto}
+.controller-diagram .shell{fill:#25364a;stroke:#b6c8df;stroke-width:3}
+.controller-diagram .control{fill:#101827;stroke:#8ba0b9;stroke-width:2}
+.controller-diagram .pressed{fill:#23845b;stroke:#80f2bc;stroke-width:4}
+.controller-diagram .mapping-target{stroke:#ffc76e;stroke-width:5}
+.controller-diagram text{fill:#fff;font:16px system-ui;text-anchor:middle;pointer-events:none}
+.controller-diagram .caption{font-size:12px;fill:#becfe3}
+.controller-panel label{display:inline-block;margin:5px}
+.controller-panel select{max-width:100%}
+.controller-step{padding:14px;background:#243c56;border-radius:8px;font-size:18px;min-height:50px}
+.controller-panel input[type=number]{width:60px}
+.controller-meter{font:14px monospace;overflow-wrap:anywhere}
+#supervisorPanel{padding:14px;border:2px solid #8ea7bb;border-radius:8px;margin:14px 0;max-width:900px}
+#avoidanceBanner{background:#8b1d29;color:white;padding:14px;font-weight:bold}
+.avoidance-paused #supervisorPanel{border-color:#ff677c}
 </style>
 <h2>Tello — live visual SLAM</h2>
 <p id="playbackBanner" style="display:none;padding:12px;background:#17486b"></p>
@@ -57,7 +73,7 @@ async function updatePlayback(){
 }
 document.addEventListener('DOMContentLoaded',()=>{
  if(window.TELLO_PLAYBACK_ONLY){
-  document.querySelectorAll('#pad button').forEach(button=>button.disabled=true);
+  document.querySelectorAll('#pad button').forEach(button=>{if(!button.closest('#controllerSetup'))button.disabled=true;});
   updatePlayback();
  }
 });
@@ -124,7 +140,7 @@ async function updateStructure(){
  try{
   const r=await fetch('/structure-status.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
   document.getElementById('structureStatus').textContent=d.model+' | '+(d.doors||[]).map(x=>x.state).join(', ')+'\n'+d.note;
-  const image=document.getElementById('structurePreview');image.src='/structure.jpg?t='+d.source_stamp;image.style.display='block';
+  const image=document.getElementById('structurePreview');if(d.state==='deferred'){image.style.display='none';}else{image.src='/structure.jpg?t='+d.source_stamp;image.style.display='block';}
  }catch(e){}setTimeout(updateStructure,2000);
 }
 updateStructure();
@@ -228,8 +244,40 @@ Controls OFF — click to enable</button>
 </p>
 <p>W/S: up/down · A/D: yaw · Arrows: move horizontally</p>
 <p>During descent assist: W pauses descent; S descends faster.</p>
+<p><label><input type="checkbox" id="controllerEnabled"> Enable controller override</label></p>
+<p>Hold LB/L1 to move. Left stick: height/yaw. Right stick: forward/sideways. Tap B/Circle to stop movement; Y/Triangle to land. To arm motors: hold LB/L1 and both sticks down and inward for 2 seconds while grounded. Center both sticks after the request; then hold LB/L1 and gently push the left stick up for manual lift. Movement uses the selected keyboard speed.</p>
+<pre id="controllerStatus">Controller not enabled</pre>
+<details id="controllerSetup"><summary>Controller setup and input tester</summary>
+<div class="controller-panel">
+<p><strong>Input tester — flight controls stay OFF.</strong> Pair in Bluetooth settings, then press a controller button. Xbox/PlayStation controllers with a browser-standard layout work automatically. For PocketPad, select Custom and run guided setup.</p>
+<label>Device <select id="controllerDevice"><option value="">Press a controller button to detect it</option></select></label>
+<label>Layout <select id="controllerLayout"><option value="standard">Standard Xbox / PlayStation</option><option value="custom">PocketPad / custom</option></select></label>
+<div id="controllerDiagram"></div>
+<p id="controllerMapped" class="controller-meter">No device connected</p>
+<p><strong>Motor arming:</strong> hold your movement-enable shoulder/trigger and both sticks down and inward for 2 seconds. The tester only previews this input. During flight use, it requires fresh grounded status. Center sticks after arming, then hold movement-enable and left stick up for manual lift. Tap Hover to send neutral sticks; during arming, Hover cancels arming and requests landing.</p>
+<button type="button" id="startControllerWizard">Start guided mapping</button>
+<button type="button" id="cancelControllerWizard" hidden>Cancel mapping</button>
+<p id="controllerWizardStep" class="controller-step" role="status" aria-live="polite">Choose a device to begin.</p>
+<details><summary>Advanced: edit axis and button numbers</summary>
+<div id="controllerBindings"></div>
+</details>
+<button type="button" id="saveController">Save device layout</button>
+<pre id="controllerRaw">Waiting for controller</pre>
+<pre id="controllerSetupStatus">No layout changes saved.</pre>
+</div>
+</details>
 <pre id="inputStatus">Controls inactive</pre>
 <pre id="flightStatus">Waiting for flight-driver status.</pre>
+<section id="supervisorPanel" style="display:block">
+<h3>Command supervisor · experimental forward avoidance</h3>
+<p id="avoidanceBanner" role="alert" hidden>OBSTACLE AVOIDANCE PAUSED — MANUAL CONTROL ONLY. Person and obstacle stops are bypassed.</p>
+<p>Target clearance: 3 ft plus a stopping margin, in the forward camera corridor only. Unvalidated distance or stale perception blocks forward input. Sideways/backward movement is not protected. Horizontal surfaces are not automatically exempted; landing is manual. Autonomy stops at 40% battery; returning to takeoff is not automatic.</p>
+<button id="avoidanceToggle" type="button" onclick="toggleAvoidance()" disabled aria-pressed="false">Pause obstacle avoidance (manual only)</button>
+<label>Autonomy input <select id="autonomySource"><option value="planner">Path planner</option><option value="scan">Room scanner</option></select></label>
+<button id="autonomyResume" type="button" onclick="resumeAutonomy()" disabled>Enable / resume autonomy input</button>
+<button id="autonomyStop" type="button" onclick="stopAutonomy()">Stop autonomy</button>
+<pre id="supervisorStatus">Waiting for command supervisor. No autonomous planner is started by this panel.</pre>
+</section>
 </div>
 </section>
 
@@ -393,6 +441,7 @@ window.onresize=draw;refresh();
 
 </script>
 
+<script src="/controller_setup.js?v=3"></script>
 <script>
 
 const pad=document.getElementById('pad');
@@ -402,15 +451,86 @@ const movement=new Set(['w','s','a','d','ArrowUp','ArrowDown',
                         'ArrowLeft','ArrowRight']);
 let busy=false,controlsEnabled=false,selectedMode='slow';
 function active(){
- return !window.TELLO_PLAYBACK_ONLY && document.hasFocus() && controlsEnabled;
+ return !window.TELLO_PLAYBACK_ONLY && document.hasFocus() && !document.hidden && !document.getElementById("controllerSetup").open && controlsEnabled;
 }
+// BEGIN GAMEPAD OVERRIDE
+class ControllerOverride {
+ constructor(){this.layout={axes:[0,1,2,3],invert:[false,false,false,false],buttons:[4,1,3]};this.device=null;this.custom=false;this.reset();}
+ configure(layout,device=null,custom=false,index=null){this.layout=layout;this.device=device;this.custom=custom;this.selectedIndex=index;this.reset();}
+ reset(){this.index=null;this.ready=false;this.previous=[];this.armStarted=null;}
+ sample(pads,enabled,{canArm=false,now=Date.now()}={}){
+  const empty={keys:[],action:null,lost:false,status:'Controller not enabled'};
+  if(!enabled){this.reset();return empty;}
+  if(this.uiBlocked){this.reset();return {...empty,status:'Complete and save controller setup before use'};}
+  const pad=Array.from(pads||[]).find(p=>p&&p.connected&&(this.selectedIndex==null||p.index===this.selectedIndex)&&(this.device===null||p.id===this.device)&&(p.mapping==='standard'||this.custom)&&(this.index===null||p.index===this.index));
+  if(!pad){const lost=this.index!==null;this.reset();return {...empty,lost,status:'Waiting for standard controller — press a button'};}
+  const layout=this.layout;
+  if(!validControllerLayout(layout)||layout.axes.some(i=>i>=pad.axes.length||!Number.isFinite(pad.axes[i]))||layout.buttons.some(i=>i>=pad.buttons.length)){this.reset();return {...empty,lost:true,status:'Layout does not match this controller — open controller setup'};}
+  const buttons=pad.buttons.map(b=>!!b.pressed);
+  const axes=layout.axes.map((i,j)=>Math.max(-1,Math.min(1,pad.axes[i]-(layout.centers?.[j]||0)))*(layout.invert[j]?-1:1));
+  const [hold,hover,land]=layout.buttons;
+  if(this.index===null){this.index=pad.index;this.previous=buttons;}
+  if(!this.ready){
+   this.armStarted=null;
+   this.ready=axes.every(v=>Math.abs(v)<0.2)&&!buttons[hold]&&!buttons[hover]&&!buttons[land];
+   this.previous=buttons;return {...empty,engaged:!!(buttons[hold]||buttons[hover]||buttons[land]),status:pad.id+' — release buttons and center sticks'};
+  }
+  const edge=i=>buttons[i]&&!this.previous[i];
+  const action=edge(hover)?'stop':edge(land)?'land':null;
+  this.previous=buttons;
+  if(action){this.ready=false;this.armStarted=null;return {...empty,action,engaged:true,status:action+' requested'};}
+  const armGesture=axes[0]>.8&&axes[1]>.8&&axes[2]<-.8&&axes[3]>.8;
+  if(buttons[hold]&&armGesture){
+   // Never interpret the arming gesture as movement, even if arming is blocked.
+   if(!canArm){this.armStarted=null;return {...empty,engaged:true,status:'Arming gesture blocked — fresh grounded driver status required'};}
+   if(this.armStarted===null)this.armStarted=now;
+   const elapsed=now-this.armStarted;
+   if(elapsed>=2000){this.ready=false;this.armStarted=null;return {...empty,action:'toggle_flight',engaged:true,status:'Motor-arm request sent — center sticks, then use left stick up for manual lift'};}
+   return {...empty,engaged:true,status:'Hold arming gesture · '+Math.ceil((2000-elapsed)/1000)+'s remaining'};
+  }
+  this.armStarted=null;
+  const keys=[];
+  if(buttons[hold]){
+   const axis=(v,negative,positive)=>{if(v< -0.25)keys.push(negative);else if(v>0.25)keys.push(positive);};
+   axis(axes[0],'a','d');axis(axes[1],'w','s');
+   axis(axes[2],'ArrowLeft','ArrowRight');axis(axes[3],'ArrowUp','ArrowDown');
+  }
+  return {keys,action:null,lost:false,engaged:buttons[hold],status:pad.id+(buttons[hold]?' — movement active':' — hold movement-enable button to move')};
+ }
+}
+function validControllerLayout(layout){
+ return !!layout&&Array.isArray(layout.axes)&&layout.axes.length===4&&new Set(layout.axes).size===4&&layout.axes.every(i=>Number.isInteger(i)&&i>=0&&i<64)&&Array.isArray(layout.invert)&&layout.invert.length===4&&layout.invert.every(v=>typeof v==='boolean')&&(!layout.centers||(Array.isArray(layout.centers)&&layout.centers.length===4&&layout.centers.every(v=>Number.isFinite(v)&&Math.abs(v)<0.35)))&&Array.isArray(layout.buttons)&&layout.buttons.length===3&&new Set(layout.buttons).size===3&&layout.buttons.every(i=>Number.isInteger(i)&&i>=0&&i<128);
+}
+// END GAMEPAD OVERRIDE
+const controller=new ControllerOverride();
+const controllerSetup=document.getElementById("controllerSetup");
+const controllerUI=createControllerSetup({controller,disable:()=>setControls(false)});
+function updateControllerTester(pads){controllerUI.update(pads);}
+let controllerKeys=[];
+let controllerEngaged=false;
+let controllerArmUntil=0;
+function resetController(){controller.reset();controllerKeys=[];controllerEngaged=false;}
+function sampleController(){
+ let pads=[];try{pads=navigator.getGamepads?navigator.getGamepads():[];}catch(error){}
+ updateControllerTester(pads);
+ const result=controller.sample(pads,active()&&!controllerSetup.open&&document.getElementById('controllerEnabled').checked,{canArm:Date.now()<controllerArmUntil});
+ controllerKeys=result.keys;
+ controllerEngaged=result.engaged===true;
+ document.getElementById('controllerStatus').textContent=result.status;
+ if(result.lost){setControls(false);return;}
+ if(result.action){requestAction(result.action);inputStatus.textContent=result.status;}
+}
+document.getElementById('controllerEnabled').addEventListener('change',()=>stop());
+window.addEventListener('gamepaddisconnected',e=>{if(controller.index===e.gamepad.index)setControls(false);});
+setInterval(sampleController,50);
 async function send(action=null){
  const response=await fetch('/input',{
   method:'POST',
   headers:{'Content-Type':'application/json'},
   body:JSON.stringify({
-      keys:active()?[...held]:[],action,
+      keys:active()?(held.size?[...held]:controllerKeys):[],action,
       enabled:active(),mode:selectedMode,
+      manual_override:active()&&(held.size>0||controllerEngaged||!!action),
       launch_surface:document.getElementById('launchSurface').value,
       table_height_cm:document.getElementById('tableHeight').value?Number(document.getElementById('tableHeight').value):null
     })
@@ -418,6 +538,7 @@ async function send(action=null){
  if(!response.ok)throw Error('Input request failed');
 }
 function stop(){
+ resetController();
  held.clear();
  inputStatus.textContent='Stopped — zero movement requested';
  send('stop').catch(()=>{inputStatus.textContent='Connection lost';});
@@ -435,6 +556,7 @@ window.onkeydown=e=>{
  if(!movement.has(key)&&![' ','t','l'].includes(key))return;
  e.preventDefault();
  if(e.repeat)return;
+ resetController();
  if(key===' '){
   for(const k of held)blocked.add(k);
   stop();
@@ -463,14 +585,16 @@ setInterval(async()=>{
  busy=true;
  try{
   await send();
-  inputStatus.textContent='LIVE CONTROL — held keys: '+([...held].join(', ')||'none');
+  inputStatus.textContent='LIVE CONTROL — '+(held.size?'keyboard: '+[...held].join(', '):'controller: '+(controllerKeys.join(', ')||'neutral'));
  }catch(error){
-  held.clear();
-  inputStatus.textContent='Connection lost — release keys and refocus';
+  setControls(false);
+  inputStatus.textContent='Connection lost — controls disabled';
  }finally{busy=false;}
 },100);
 
 function setControls(enabled){
+ if(enabled&&controllerSetup.open){inputStatus.textContent='Close controller setup before enabling controls.';return;}
+ resetController();
  controlsEnabled=enabled;
  held.clear();
  blocked.clear();
@@ -486,12 +610,14 @@ function setControls(enabled){
  }
 }
 function chooseMode(mode){
+ resetController();
  selectedMode=mode;
  held.clear();
  document.getElementById('selectedMode').textContent='Selected mode: '+mode;
  send().catch(()=>{inputStatus.textContent='Connection lost';});
 }
 function requestAction(action){
+ resetController();
  if(action==='toggle_flight'&&!active()){
   inputStatus.textContent='Enable controls before requesting motor arming.';
   return;
@@ -506,6 +632,7 @@ async function refreshControl(){
   const data=await response.json();
   if(!data.stamp_ns)throw Error('Waiting');
   const age=Math.max(0,Date.now()/1000-data.stamp_ns/1e9);
+  controllerArmUntil=data.phase==='grounded'&&age<1?Date.now()+Math.max(0,1000-age*1000):0;
   document.getElementById('flightStatus').textContent=
    `${age>2?'STALE — ':''}${data.phase} | Driver mode: ${data.mode} | `+
    `Battery descent: ${data.descent_assist?'ACTIVE':'off'} | `+
@@ -515,6 +642,7 @@ async function refreshControl(){
    `Launch surface: ${data.launch_surface??'unavailable'} | Table height: ${data.table_height_cm??'unknown'} cm — automatic height limit OFF`;
   for(const id of ['launchSurface','tableHeight'])document.getElementById(id).disabled=data.phase!=='grounded'||!!window.TELLO_PLAYBACK_ONLY;
  }catch(error){
+  controllerArmUntil=0;
   document.getElementById('flightStatus').textContent=
    'Waiting for flight-driver status.';
  }
@@ -526,3 +654,24 @@ document.getElementById('floorDetail').addEventListener('focus',()=>{
 });
 
 </script>
+<script src="/supervisor_ui.js?v=1"></script>
+<section class="map-card" id="metricRangePanel">
+<h3>Metric depth and local occupancy · estimates</h3>
+<p id="rangeStatus">Waiting for the metric depth worker. Current estimates do not establish flight clearance.</p>
+<p>Click the depth image to inspect an estimated camera-to-surface distance. Walls do not need an object label. A door frame and the space beyond it can have different depths.</p>
+<img id="metricRangeImage" alt="Estimated metric depth with center measurement target" hidden>
+<pre id="rangeInspect">All distances here are model estimates. Nothing in this panel enables autonomous flight.</pre>
+<details id="distanceChecks"><summary>Check distances against a tape measure</summary>
+<p>Use a large stationary wall/board filling the center target. Measure from the camera to that surface. Hold it steady while collecting ten fresh frames. Check 1, 2, 3 and 5 feet in varied lighting. This records errors; it does not approve the model for flight.</p>
+<label>Measured distance, feet <input id="distanceExpected" type="number" min="0.5" max="15" step="0.1" value="2"></label>
+<button id="distanceCapture" type="button" onclick="captureDistanceCheck()">Collect 10 depth samples</button>
+<pre id="distanceCheckStatus">No distance test collected in this session.</pre>
+</details>
+<h4>Rolling local occupancy and scan-viewpoint preview</h4>
+<p>Camera-relative estimates, not the persistent room model. Orange: surface candidates · blue: free-space candidates · dark: unknown. People remain temporary local obstacles. Unknown space is blocked in the planning preview.</p>
+<label>View <select id="localGridView"><option value="top">Top-down camera-height slice</option><option value="three">3D voxel preview</option></select></label>
+<label><input type="checkbox" id="localGridCosts"> Show planning costs</label>
+<canvas id="localGridCanvas" style="height:330px" aria-label="Experimental rolling local occupancy grid"></canvas>
+<pre id="localGridStatus">Waiting for local mapping. Scan targets are proposals only; world alignment and clearance remain unvalidated.</pre>
+</section>
+<script src="/range_ui.js?v=1"></script>

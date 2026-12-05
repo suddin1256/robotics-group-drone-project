@@ -39,6 +39,7 @@ class Replay(Node):
         self.create_timer(1/15,self.tick)
     def receive(self,message):
         data=json.loads(message.data)
+        if data.get('supervised') is not True:return
         self.mode=data.get('mode','slow')
         if time.time_ns()-data.get('sent_stamp_ns',0)>350_000_000:return
         self.last=time.monotonic()
