@@ -1,6 +1,22 @@
 """Fit an observed floor; never infer a floor from takeoff origins alone."""
 import numpy as np
 
+def camera_orientation(up_vectors):
+    """Display basis from mostly-level camera poses, not an inferred floor."""
+    values=np.asarray(up_vectors,float).reshape(-1,3)
+    values=values[np.isfinite(values).all(axis=1)]
+    if len(values)<8:return {'state':'unavailable','reason':'Insufficient camera up observations'}
+    up=np.median(values,axis=0)
+    if np.linalg.norm(up)<.5:return {'state':'unavailable','reason':'Camera up directions disagree'}
+    up/=np.linalg.norm(up);consistent=values@up>np.cos(np.radians(30))
+    if np.mean(consistent)<.7:return {'state':'unavailable','reason':'Camera attitude spread too large'}
+    x=np.cross([0,1,0],up)
+    if np.linalg.norm(x)<.1:x=np.cross([1,0,0],up)
+    x/=np.linalg.norm(x)
+    return {'state':'estimated','basis':[x.tolist(),np.cross(up,x).tolist(),up.tolist()],
+            'source':'accepted_camera_up','support':int(consistent.sum()),
+            'note':'Display orientation from mostly-level camera poses; no floor or gravity measurement'}
+
 def floor_plane(points,cameras,up_hint=None):
     p=np.asarray(points,float).reshape(-1,3)
     p=p[np.isfinite(p).all(axis=1)]

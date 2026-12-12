@@ -49,6 +49,7 @@ def plan(args):
         jobs.append(('slam', command))
     if getattr(args, 'vision', False):
         python = str(ROOT/'vision/.venv/bin/python')
+        jobs.append(('markers',[python,str(ROOT/'vision/live_marker_worker.py')]))
         mode = getattr(args,'vision_mode','split')
         if mode == 'combined':
             jobs.append(('vision',[python,str(ROOT/'vision/worker.py')]))
@@ -103,6 +104,7 @@ def main():
                    help='Indoor metric depth input target; 518 is slower and intended for stationary accuracy checks')
     p.add_argument('--live-perception',choices=['auto','lean','full'],default='auto',
                    help='Auto uses lean metric perception for live flights; full labels remain available in recorded processing')
+    p.add_argument('--avoidance-ui',choices=['auto','step','select'],default='auto',help='Manual avoidance controls: step only, or step/continuous selector')
     p.add_argument('--vision-mode', choices=['split','objects-only','combined'], default='split',
                    help='Independent YOLO/depth by default; combined retains original V4 behavior')
     p.add_argument('--depth-model', choices=['midas','depth-anything','metric-indoor'], default='midas',
@@ -165,13 +167,13 @@ def main():
         if not vocabulary.is_file(): p.error('Missing ORB vocabulary; run setup.py first.')
         shutil.copy2(vocabulary,work/'assets/orb_vocab.fbow')
     # Never display a previous session as a current live map.
-    for directory in ['frame-sources', 'detections', 'observations', 'frame-telemetry', 'depth-frames', 'depth-detections']:
+    for directory in ['frame-sources', 'detections', 'observations', 'frame-telemetry', 'depth-frames', 'depth-detections','marker-frames']:
         shutil.rmtree(work/'live'/directory, ignore_errors=True)
     (work/'live'/'floorplan.json').unlink(missing_ok=True)
     (work/'live'/'metric-telemetry.json').unlink(missing_ok=True)
     for name in ['map.json','telemetry.json','frame.bin','video.jpg','preview.jpg','vision.jpg','vision-status.json','playback.json',
                  'depth.jpg','depth-status.json','structure.jpg','structure-status.json','slam-status.json','slam-input.bin','slam-input.done',
-                 'driver-data.json','image-metadata.json','comparison.json','supervisor-status.json',
+                 'driver-data.json','image-metadata.json','comparison.json','supervisor-status.json','marker-status.json','marker-preview.jpg','marker-home-reference.json','marker-preview.bin',
                  'avoidance-status.json','avoidance-objects.json','avoidance-depth.json','range-status.json','range-grid.json',
                  'local-occupancy.json','scan-preview.json','scan-status.json','live-scene.json','distance-test-request.json','distance-test-status.json']:
         (work/'live'/name).unlink(missing_ok=True)
@@ -191,6 +193,7 @@ def main():
     env['TELLO_VISION_SPLIT'] = '1' if args.vision and args.vision_mode == 'split' else '0'
     env['TELLO_SLAM_ORDERED'] = '1' if args.slam_all_frames else '0'
     env['TELLO_DASHBOARD_PORT'] = str(args.port)
+    env['TELLO_AVOIDANCE_UI']=('select' if host_platform()=='osx-arm64' else 'step') if args.avoidance_ui=='auto' else args.avoidance_ui
     env.setdefault('HF_HUB_OFFLINE', '1')
     env.setdefault('TRANSFORMERS_OFFLINE', '1')
     env.setdefault('PYTORCH_ENABLE_MPS_FALLBACK','1')

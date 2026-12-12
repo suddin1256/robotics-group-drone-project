@@ -10,6 +10,8 @@ from safety_policy import SupervisorPolicy
 class CommandSupervisor(Node):
     def __init__(self):
         super().__init__('tello_command_supervisor');self.policy=SupervisorPolicy()
+        if os.environ.get('TELLO_AVOIDANCE_UI') in {'step','select'}:
+            self.policy.paused=True;self.policy.reason='Object avoidance OFF — manual control only; explicitly enable a test after takeoff'
         self.folder=Path(os.environ['TELLO_RUNTIME_DIR']);self.playback=os.environ.get('TELLO_PLAYBACK_ONLY')=='1'
         self.output=None if self.playback else self.create_publisher(String,'/tello/manual_control',1)
         self.status=self.create_publisher(String,'/tello/supervisor_status',1)

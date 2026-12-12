@@ -29,6 +29,8 @@ allowed = {"w", "s", "a", "d", "ArrowUp", "ArrowDown",
            "ArrowLeft", "ArrowRight"}
 
 PAGE = Path(__file__).with_name("dashboard.html").read_text()
+mode_choices=['step','continuous'] if os.environ.get('TELLO_AVOIDANCE_UI')=='select' else ['step']
+PAGE=PAGE.replace('<h2>','<script>window.TELLO_AVOIDANCE_MODES='+json.dumps(mode_choices)+';</script><h2>',1)
 PLAYBACK_ONLY = os.environ.get('TELLO_PLAYBACK_ONLY') == '1'
 if PLAYBACK_ONLY:
     PAGE = PAGE.replace('<h2>', '<script>window.TELLO_PLAYBACK_ONLY=true;</script><h2>', 1)
@@ -37,7 +39,7 @@ if PLAYBACK_ONLY:
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
-        if path in {'/slam_blocks.js', '/floor_map.js', '/motion_comparison.js', '/controller_setup.js', '/supervisor_ui.js','/range_ui.js'}:
+        if path in {'/slam_blocks.js', '/floor_map.js', '/motion_comparison.js', '/controller_setup.js', '/supervisor_ui.js','/range_ui.js','/marker_ui.js','/surface_ui.js','/dashboard_tabs.js'}:
             body = Path(__file__).with_name(path[1:]).read_bytes()
             content_type = 'application/javascript; charset=utf-8'
         elif path == "/control.json":
@@ -51,7 +53,8 @@ class Handler(BaseHTTPRequestHandler):
             "/floorplan.json", "/driver-data.json", "/image-metadata.json", "/comparison.json",
             "/metric-telemetry.json", "/structure.jpg", "/structure-status.json",
             "/supervisor-status.json", "/avoidance-status.json", "/range-status.json", "/range-grid.json",
-            "/local-occupancy.json", "/scan-preview.json", "/live-scene.json", "/distance-test-status.json", "/scan-status.json"
+            "/local-occupancy.json", "/scan-preview.json", "/live-scene.json", "/distance-test-status.json", "/scan-status.json",
+            "/marker-status.json", "/marker-preview.jpg", "/marker-home-reference.json"
         }:
             try:
                 body = (live_folder / path[1:]).read_bytes()
@@ -112,9 +115,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_response(204);self.end_headers();return
             if self.path=='/supervisor':
                 if not isinstance(data,dict):raise ValueError('Invalid supervisor request')
-                allowed_settings={'avoidance_paused','autonomy','source'}
+                allowed_settings={'avoidance_paused','autonomy','source','step_mode','step_experiment'}
                 if not data or not set(data)<=allowed_settings:raise ValueError('Unsupported supervisor setting')
                 if 'avoidance_paused' in data and type(data['avoidance_paused']) is not bool:raise ValueError('Invalid pause setting')
+                if 'step_mode' in data and type(data['step_mode']) is not bool:raise ValueError('Invalid step mode')
+                if 'step_experiment' in data and type(data['step_experiment']) is not bool:raise ValueError('Invalid experimental step setting')
                 if 'autonomy' in data and data['autonomy'] not in {'stop','resume'}:raise ValueError('Invalid autonomy setting')
                 if 'source' in data and data['source'] not in {'planner','scan'}:raise ValueError('Invalid autonomy source')
                 if data.get('autonomy')=='resume' and 'source' not in data:raise ValueError('Choose an autonomy source')

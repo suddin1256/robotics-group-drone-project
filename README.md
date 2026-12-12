@@ -6,7 +6,12 @@ The connections and manual flight work. Mapping is still a work in progress: pos
 
 ## Checkpoint 4 updates
 
+- Split the flight dashboard into Manual Control, Vision, Maps and Telemetry tabs.
+- Added printed markers to help with room mapping and positioning when VSLAM loses tracking.
+- Added a return-direction preview and tested marker recovery using recorded flights.
+- Continued testing autonomy. Full room scanning, return home and automatic landing are still not reliable enough to enable.
 - Added Bluetooth controller support for manual recovery and flight control.
+- Added marker-assisted room mapping and a read-only return-direction preview. See [marker testing](docs/marker-teaching.md).
 - Added a controller diagram, input tester and guided button mapping for PocketPad, Xbox and PlayStation layouts.
 - Added a supervisor so human control takes priority over autonomy inputs.
 - Started testing autonomy, obstacle stopping and scan planning. Automatic exploration is still disabled.
@@ -17,6 +22,18 @@ The connections and manual flight work. Mapping is still a work in progress: pos
 - Added measured-distance tests and found that depth estimates still need work.
 - Reduced the number of models running during live flights. Heavier processing runs afterward.
 - Updated setup and dependency downloads for the group's Intel and Apple Silicon Macs.
+
+## Why autonomy is still limited
+
+Our autonomy tests have not yet achieved reliable automatic room scanning or return and landing. The Tello has one forward camera, downward positioning sensors and a Wi-Fi connection. It does not have a depth camera or sensors covering every direction. A single camera has difficulty judging distance on plain walls, in poor light and when the video becomes blurry or damaged.
+
+The older Intel Mac also takes time to run the vision models. In the latest bedroom flight, depth results were typically about 1.3 seconds old, and VSLAM lost tracking during parts of the flight. The recorded video also contained visible block artifacts. These delays and tracking gaps make stopping and returning to a precise landing spot difficult. We have not proved that Wi-Fi or laptop speed alone caused every failure.
+
+Printed markers are development references that help the system estimate position and reconnect observations. In a recorded test, marker recovery produced position estimates during a VSLAM tracking loss. This is progress, but it does not prove that the drone can safely fly back or land by itself. Automatic exploration, return home and landing remain disabled; testing uses manual control and read-only previews.
+
+Apple Silicon setup uses native ARM dependencies. The new marker and dashboard features do not require CUDA or a paid AI service. We checked package availability and the automated tests on the Intel development Mac; a fresh install and live-flight test on a group member's Apple Silicon Mac are still needed. The pinned ONNX Runtime package requires macOS 14 or newer on Apple Silicon.
+
+Printable references: [home marker ID 0](output/pdf/tellotubby-home-marker-id-0-letter.pdf) and [wall markers IDs 1–5](output/pdf/tellotubby-wall-markers-ids-1-to-5-letter.pdf). Print at actual size and check the 150 mm black square. See [marker setup and limits](docs/marker-teaching.md).
 
 ## Screenshots
 
@@ -87,7 +104,7 @@ python3 app.py
 
 The browser opens at http://127.0.0.1:8000. Nothing connects to the drone until you start a flight.
 
-The flight dashboard now has a command supervisor and a **Pause obstacle avoidance** button. Human input cancels autonomy until explicitly resumed. Current depth distances are not validated, so active avoidance blocks forward input when it cannot establish clearance. Pausing bypasses avoidance for manual control only. See [what the supervisor does and its current limits](docs/command-supervisor.md).
+The flight dashboard has one **Object avoidance ON/OFF** button. Shadib's profile uses step-and-rescan; other Apple Silicon profiles also have a Step/Continuous dropdown. New sessions start OFF, without person or obstacle stops. After manual takeoff, turn ON with neutral controls to start an experimental step test using unvalidated estimates. Continuous mode still requires validated distances and may block movement. Human input cancels autonomy. See [the supervisor and its limits](docs/command-supervisor.md).
 
 With the indoor metric mapping models prepared, the dashboard also shows estimated distances, a rolling local occupancy map and scan viewpoint previews. Its distance test collects ten frames against a distance you measure with a tape measure. Unknown space stays blocked. These previews cannot move the drone and are not yet a shared room navigation map.
 
@@ -226,3 +243,5 @@ See [UPDATE_LOG.md](UPDATE_LOG.md) for more details.
 - `logs/`: output from each running program, useful when something fails.
 
 Keep recordings, downloaded models, and installed environments out of Git. Shadib's `--reuse-existing` option still depends on the old `tello-ros2` and `tello-slam` folders, so do not delete those yet.
+
+Offline model comparison: see [the local replay benchmark](docs/autonomy-benchmark.md) for Intel/Apple Silicon timing tests and reports.

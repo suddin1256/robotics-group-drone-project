@@ -4,6 +4,10 @@ This prototype gates forward input; it cannot certify clearance around a drone.
 Unvalidated monocular depth is never treated as a measured metre distance.
 """
 import math
+try:
+    from step_scan import StepScan
+except ImportError:
+    from ros.step_scan import StepScan
 
 CLEARANCE_M=0.9144
 STOP_MARGIN_M=0.25
@@ -22,6 +26,7 @@ class SupervisorPolicy:
         self.forward_latched=False;self.range_blocked=True
         self.forward_cause=''
         self.last_human_ns=0;self.last_settings_ns=0
+        self.step=StepScan()
 
     def accept(self,source,data,now):
         if source not in {'manual','planner','scan'} or not isinstance(data,dict):return False
@@ -69,6 +74,7 @@ class SupervisorPolicy:
         return None
 
     def auto_reason(self,now):
+        if self.step.enabled:return 'Manual step mode selected — autonomy unavailable'
         if self.paused:return 'Avoidance paused — autonomy unavailable'
         if not self.dashboard_ready(now):return 'Dashboard controls must be active and focused'
         if not self.driver_airborne(now):return 'Fresh airborne driver status required'
@@ -93,6 +99,26 @@ class SupervisorPolicy:
             self.forward_latched=True
             self.forward_cause='Avoidance setting changed'
             self.reason='Avoidance PAUSED — manual only; release forward input' if self.paused else 'Avoidance active — autonomy remains off'
+            if self.paused:self.step.configure(False,now)
+        if type(data.get('step_mode')) is bool:
+            if data['step_mode'] and self.step.experimental:
+                self.reason='Stop experimental test before selecting strict mode';return False
+            self.autonomy=False;self.paused=False;self.forward_latched=True
+            self.forward_cause='Step mode changed — release forward'
+            self.step.configure(data['step_mode'],now)
+            if data['step_mode']:self.pending_actions=[(a,s) for a,s in self.pending_actions if a!='stop' or s>=data['sent_stamp_ns']]
+        if type(data.get('step_experiment')) is bool:
+            self.autonomy=False
+            if data['step_experiment'] and (not self.dashboard_ready(now) or not self.driver_airborne(now)
+                or any(self.inputs.get('manual',{}).get('rc',[]))
+                or any(a in {'land','toggle_flight'} for a,s in self.pending_actions)
+                or not finite(self.driver.get('battery')) or self.driver['battery']<=40):
+                self.step.configure(False,now)
+                self.reason='Experimental steps require active neutral controls, fresh airborne status and battery above 40%'
+                return False
+            self.paused=False;self.forward_latched=True;self.forward_cause='Experimental step setting changed — release forward'
+            self.step.configure(data['step_experiment'],now,experimental=data['step_experiment'])
+            if data['step_experiment']:self.pending_actions=[(a,s) for a,s in self.pending_actions if a!='stop' or s>=data['sent_stamp_ns']]
         if data.get('autonomy')=='stop':self.autonomy=False;self.reason='Autonomy stopped by operator'
         elif data.get('autonomy')=='resume':
             if data['sent_stamp_ns']<=self.last_human_ns:
@@ -140,7 +166,19 @@ class SupervisorPolicy:
         else:rc=[0]*4
 
         if selected=='manual' and (not ready or m.get('rc',[0]*4)[1]<=0):self.forward_latched=False
-        if rc[1]>0:
+        step_active=self.step.enabled and selected=='manual'
+        if step_active:
+            requested_forward=rc[1]>0
+            if self.step.experimental and (not self.driver_airborne(now) or not finite(self.driver.get('battery')) or self.driver['battery']<=40):
+                battery=self.driver.get('battery')
+                why=(f'Battery reserve reached ({battery:g}%) — step test stopped at 40%; land and recharge' if finite(battery) and battery<=40
+                     else 'Airborne status or battery unavailable — step test stopped; fresh status and OFF/ON required')
+                self.step.abort(now,why);rc[1]=min(rc[1],0)
+            rc=self.step.apply(rc,self.observation,now,ready,self.driver_airborne(now),self.paused,bool(actions))
+            if any(a in {'land','toggle_flight'} for a in actions):self.step.configure(False,now)
+            if requested_forward and rc[1]==0:blocked=True
+            if not actions:reason=self.step.reason
+        if rc[1]>0 and not step_active:
             was_latched=self.forward_latched and selected=='manual'
             why='Release and reapply forward input after a stop: '+self.forward_cause if was_latched else None
             if not why and not self.paused:why=self.front_reason(now)
@@ -165,4 +203,7 @@ class SupervisorPolicy:
                 'range_validated':self.observation.get('range_validated') is True}
         status['forward_readiness_reason']=None if self.paused else self.front_reason(now)
         status['last_forward_stop_reason']=self.forward_cause or None
+        status['step_scan']=self.step.status()
+        status['tracking_health']=self.observation.get('tracking_health',{})
+        if step_active:status['forward_readiness_reason']=self.step.reason
         return output,status

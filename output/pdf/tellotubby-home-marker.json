@@ -1,0 +1,11 @@
+{
+  "dictionary": "DICT_4X4_50",
+  "id": 0,
+  "marker_length_m": 0.15,
+  "border_bits": 1,
+  "role": "home_reference",
+  "paper": "US Letter",
+  "print_scale": "100% / Actual size",
+  "measurement": "Outer edge of black square; excludes white margin",
+  "landing_zone_offset": "Not configured; measure separately before flight"
+}

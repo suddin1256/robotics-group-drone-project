@@ -100,6 +100,7 @@ def main():
             run([python, '-m', 'pip', 'install', 'torch==2.5.1', 'torchvision==0.20.1',
                  '--index-url', 'https://download.pytorch.org/whl/cpu'])
         run([python, '-m', 'pip', 'install', '-r', requirement])
+        run([python,'-c','import sys, cv2; sys.path.insert(0,"vision"); from marker_pose import MarkerDetector; from marker_recovery import MarkerRecovery; assert hasattr(cv2,"aruco"); print("Marker detection and recovery imports OK; no drone connection started")'])
         marker.write_text(host)
         # Setup is online; normal runs will use the cache offline.
         env = dict(os.environ)

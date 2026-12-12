@@ -19,5 +19,7 @@ vision/.cache/
 .tools/
 .cache/
 .tmp/
+/tmp/
+/Ultralytics/
 *.bak
 environments/**/.pixi/

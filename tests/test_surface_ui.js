@@ -1,0 +1,5 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const node={textContent:''};let sample={stamp_ns:Date.now()*1e6,distance_raw:750,flag:1,measurement_valid:true,reported_height_estimate_m:.5,native_visual_z_m:-.5,marker_camera_height_estimate_m:1.2,surface_state:'unknown',reason:'units unvalidated'};
+const box={document:{getElementById:()=>node},Date,Number,Error,setTimeout(){},fetch:async()=>({ok:true,json:async()=>({height_signals:sample})})};
+vm.createContext(box);vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../ros/surface_ui.js'),'utf8'),box);
+(async()=>{await new Promise(setImmediate);assert(node.textContent.includes('Raw ToF: 750'));assert(node.textContent.includes('units unvalidated'));assert(node.textContent.includes('Object landing is not authorized'));sample.stamp_ns=(Date.now()-2000)*1e6;await box.refreshSurface();assert(node.textContent.includes('stale'));console.log('Separate height display and stale-range guard passed');})().catch(error=>{console.error(error);process.exitCode=1;});

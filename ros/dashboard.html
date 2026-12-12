@@ -1,5 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tello live SLAM</title>
 <style>
 body{margin:0;padding:20px;background:#101827;color:#eee;font:16px system-ui}
@@ -40,9 +41,30 @@ pre{white-space:pre-wrap}
 #supervisorPanel{padding:14px;border:2px solid #8ea7bb;border-radius:8px;margin:14px 0;max-width:900px}
 #avoidanceBanner{background:#8b1d29;color:white;padding:14px;font-weight:bold}
 .avoidance-paused #supervisorPanel{border-color:#ff677c}
+.dashboard-header{position:sticky;top:0;z-index:10;background:#101827;border-bottom:1px solid #34465d;padding:10px 0}
+.dashboard-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.dashboard-tabs [aria-selected=true]{background:#bce7d7;color:#10291f;font-weight:700}
+.dashboard-panel{display:block;padding-top:12px}
+.model-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px;align-items:start}
+.model-grid .vision-card{width:auto;min-width:0;padding:16px;background:#182438;border:1px solid #34465d;border-radius:10px}
+.model-grid img{width:100%;height:auto}
+.dashboard-panel pre{overflow-wrap:anywhere}
+.persistent-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#dashboardControlState{color:#bce7d7}
 </style>
-<h2>Tello — live visual SLAM</h2>
+<header class="dashboard-header">
+<h2>Tello — flight dashboard</h2>
+<div class="persistent-controls"><span id="dashboardControlState">Manual controls OFF</span>
+<button type="button" data-flight-action onclick="requestAction('stop')">Hover / stop movement</button>
+<button type="button" data-flight-action onclick="requestAction('land')">Land</button></div>
+<nav class="dashboard-tabs" role="tablist" aria-label="Flight dashboard">
+<button id="tab-manual" role="tab" aria-controls="panel-manual" aria-selected="true" data-dashboard-tab="manual">Manual Control</button>
+<button id="tab-vision" role="tab" aria-controls="panel-vision" aria-selected="false" tabindex="-1" data-dashboard-tab="vision">Vision</button>
+<button id="tab-maps" role="tab" aria-controls="panel-maps" aria-selected="false" tabindex="-1" data-dashboard-tab="maps">Maps</button>
+<button id="tab-telemetry" role="tab" aria-controls="panel-telemetry" aria-selected="false" tabindex="-1" data-dashboard-tab="telemetry">Telemetry</button>
+</nav>
 <p id="playbackBanner" style="display:none;padding:12px;background:#17486b"></p>
+</header>
 <pre id="slamPerformance"></pre>
 <script>
 async function updateSlamPerformance(){
@@ -79,13 +101,13 @@ document.addEventListener('DOMContentLoaded',()=>{
 });
 </script>
 <p id="status">Waiting for SLAM data…</p>
-<section>
+<section id="cameraViews">
 <div><h3>Live camera</h3>
 <img id="smooth" alt="Waiting for live video">
 <p id="videoStatus">Waiting for video…</p>
 <pre id="telemetry">Waiting for telemetry…</pre></div>
 <div><h3>SLAM camera preview</h3><img id="camera" alt="Waiting for camera preview"></div>
-<div><p>Flight dashboard · Controls start OFF</p>
+<div id="legacyMapHelp"><p>Flight dashboard · Controls start OFF</p>
 <p>Blue: landmarks · Orange: camera keyframe positions</p>
 <p>Drag to rotate · Scroll to zoom · Scale is arbitrary</p>
 <p>Preview and map refresh approximately once per second.</p>
@@ -93,9 +115,9 @@ document.addEventListener('DOMContentLoaded',()=>{
 </div>
 </section>
 
-<h3>Rian's V4 vision system</h3>
-<p>Full camera view, no digital crop. Independent views have different timestamps; proximity/distance estimates are not available in split mode.</p>
-<section style="margin:20px 0;align-items:flex-start">
+<h3 id="visionHeading">Vision models</h3>
+<p id="visionDescription">Full camera view, no digital crop. Each model has its own timestamp; check the information beneath each preview.</p>
+<section id="visionModels" style="margin:20px 0;align-items:flex-start">
 <div class="vision-card"><h4>YOLO segmentation</h4>
 <img id="visionPreview" class="vision-preview" style="display:none" alt="Rian's segmentation view">
 <pre id="visionStatus">Vision disabled. Start with --vision after model preparation.</pre>
@@ -133,9 +155,9 @@ async function updateVision(){
  setTimeout(updateVision,100);
 }
 updateVision();
-const structureCard=document.createElement('section');
+const structureCard=document.createElement('div');structureCard.className='vision-card';structureCard.id='structureCard';
 structureCard.innerHTML='<h3>Room structure — walls and door/frame candidates</h3><img id="structurePreview" class="vision-preview" style="display:none" alt="Wall and door semantic preview"><pre id="structureStatus">Structure model not started. Prepare mapping models to enable it.</pre>';
-document.getElementById('depthPreview').closest('.vision-card').appendChild(structureCard);
+document.getElementById('visionModels').appendChild(structureCard);
 async function updateStructure(){
  try{
   const r=await fetch('/structure-status.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
@@ -164,7 +186,7 @@ async function updateDepth(){
 updateDepth();
 </script>
 
-<section>
+<section id="driverTelemetryPanel">
 <h3>Driver telemetry and tools</h3>
 <div style="padding:12px;border:1px solid #5bbda1;border-radius:6px">
 <strong>Telemetry units checked for prototype use — November 21, 2026</strong>
@@ -269,13 +291,18 @@ Controls OFF — click to enable</button>
 <pre id="inputStatus">Controls inactive</pre>
 <pre id="flightStatus">Waiting for flight-driver status.</pre>
 <section id="supervisorPanel" style="display:block">
-<h3>Command supervisor · experimental forward avoidance</h3>
-<p id="avoidanceBanner" role="alert" hidden>OBSTACLE AVOIDANCE PAUSED — MANUAL CONTROL ONLY. Person and obstacle stops are bypassed.</p>
-<p>Target clearance: 3 ft plus a stopping margin, in the forward camera corridor only. Unvalidated distance or stale perception blocks forward input. Sideways/backward movement is not protected. Horizontal surfaces are not automatically exempted; landing is manual. Autonomy stops at 40% battery; returning to takeoff is not automatic.</p>
-<button id="avoidanceToggle" type="button" onclick="toggleAvoidance()" disabled aria-pressed="false">Pause obstacle avoidance (manual only)</button>
+<h3>Object avoidance · manual test</h3>
+<p id="avoidanceBanner" role="alert" hidden>OBJECT AVOIDANCE OFF — MANUAL CONTROL ONLY. Person and obstacle stops are bypassed.</p>
+<label id="avoidanceModeLabel" hidden>Mode <select id="avoidanceMode"><option value="step">Step and rescan</option><option value="continuous">Continuous avoidance</option></select></label>
+<button id="avoidanceToggle" type="button" onclick="toggleAvoidance()" disabled aria-pressed="false">Object avoidance: OFF</button>
+<p id="stepExperimentBanner" role="alert" hidden>EXPERIMENTAL MANUAL TEST — distance and movement are estimates, not collision protection. Clear the test area and keep people out of the flight path. Hold forward to request one step; release to stop. Expires after 2 minutes; autonomy stays OFF.</p>
+<p id="avoidanceModeHelp">Step and rescan: manually take off, keep controls neutral, then turn ON. Uses unvalidated estimates to request one step per forward press; brakes before the 2 ft budget and waits for a new scan. Requires an estimated 4 ft plus margin. Experimental test expires after 2 minutes. OFF means unrestricted manual control without object stops. Sideways/backward/vertical movement is not protected. No stopping-distance guarantee.</p>
+<pre id="stepModeStatus">Manual step mode off.</pre>
+<details><summary>Developer autonomy controls · not needed for manual testing</summary>
 <label>Autonomy input <select id="autonomySource"><option value="planner">Path planner</option><option value="scan">Room scanner</option></select></label>
 <button id="autonomyResume" type="button" onclick="resumeAutonomy()" disabled>Enable / resume autonomy input</button>
 <button id="autonomyStop" type="button" onclick="stopAutonomy()">Stop autonomy</button>
+</details>
 <pre id="supervisorStatus">Waiting for command supervisor. No autonomous planner is started by this panel.</pre>
 </section>
 </div>
@@ -310,7 +337,7 @@ Controls OFF — click to enable</button>
 <p>Chart markers: white = current video frame, orange = last exported SLAM frame (not necessarily a valid pose). Shading = recorded airborne phase; red bars = SLAM not tracking. Blank traces remain unavailable rather than estimated. Map export is throttled, so its marker can lag the processing counter.</p>
 </section>
 <script src="/motion_comparison.js"></script>
-<section class="map-card">
+<section class="map-card" id="environmentMapPanel">
 <h3>Environment floor plan — combined experimental mapper</h3>
 <p>Telemetry-led drone position, YOLO labels, depth-assisted surfaces and SLAM landmark geometry. All placements are experimental. Coordinates use native onboard-motion units, not verified metres. Blank space is unknown; surface samples may include floors and are not confirmed obstacles.</p>
 <pre id="mapFusionStatus">Waiting for combined mapping inputs.</pre>
@@ -655,6 +682,22 @@ document.getElementById('floorDetail').addEventListener('focus',()=>{
 
 </script>
 <script src="/supervisor_ui.js?v=1"></script>
+<section class="map-card" id="markerPanel">
+<h3>Marker positioning · manual teaching</h3>
+<p>IDs 1–5: wall references. ID 0: optional home reference at an independent height. A stable view of ID 0 while grounded saves a camera reference for this session. It does not configure a landing target.</p>
+<img id="markerPreview" alt="Live marker detections" hidden>
+<pre id="markerStatus">Waiting for marker detector.</pre>
+<h4>Return direction · preview only</h4>
+<pre id="returnPreviewStatus">Waiting for a connected current-session launch reference.</pre>
+<p>No movement or landing commands are sent. A direction toward launch is not a checked route. Distance includes the vertical difference to the grounded camera reference.</p>
+<div id="surfaceSignals"><h4>Separate height and downward-range signals</h4>
+<pre id="surfaceStatus">Waiting for raw downward-range telemetry.</pre>
+<p>Raw ToF units and surface changes are not validated. Reported altitude and native visual Z are separate estimates, not proof of floor height or a landing surface.</p>
+</div>
+<p>Manual flight only. RTH and automatic landing are not enabled. Marker visibility alone does not establish a clear approach or box-centre alignment.</p>
+</section>
+<script src="/marker_ui.js?v=1"></script>
+<script src="/surface_ui.js?v=1"></script>
 <section class="map-card" id="metricRangePanel">
 <h3>Metric depth and local occupancy · estimates</h3>
 <p id="rangeStatus">Waiting for the metric depth worker. Current estimates do not establish flight clearance.</p>
@@ -667,11 +710,13 @@ document.getElementById('floorDetail').addEventListener('focus',()=>{
 <button id="distanceCapture" type="button" onclick="captureDistanceCheck()">Collect 10 depth samples</button>
 <pre id="distanceCheckStatus">No distance test collected in this session.</pre>
 </details>
-<h4>Rolling local occupancy and scan-viewpoint preview</h4>
+<div id="localOccupancyPanel"><h4>Rolling local occupancy and scan-viewpoint preview</h4>
 <p>Camera-relative estimates, not the persistent room model. Orange: surface candidates · blue: free-space candidates · dark: unknown. People remain temporary local obstacles. Unknown space is blocked in the planning preview.</p>
 <label>View <select id="localGridView"><option value="top">Top-down camera-height slice</option><option value="three">3D voxel preview</option></select></label>
 <label><input type="checkbox" id="localGridCosts"> Show planning costs</label>
 <canvas id="localGridCanvas" style="height:330px" aria-label="Experimental rolling local occupancy grid"></canvas>
 <pre id="localGridStatus">Waiting for local mapping. Scan targets are proposals only; world alignment and clearance remain unvalidated.</pre>
+</div>
 </section>
 <script src="/range_ui.js?v=1"></script>
+<script src="/dashboard_tabs.js?v=1"></script>

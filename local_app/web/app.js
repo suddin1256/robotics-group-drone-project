@@ -139,6 +139,9 @@ async function loadMap(){
  try{
   const d=await api(choice==='room'?`room-map/${roomId}/room-map.json`:`map/${choice}/map.json`);
   if(!current())return;
+  const frameKey=choice==='room'?(d.coordinate_frame_id||'room:'+roomId):'capture:'+choice;
+  if(target.coordinateFrame&&target.coordinateFrame!==frameKey)target.initialized=false;
+  target.coordinateFrame=frameKey;target.markerAnchors=d.marker_mapping?.markers||[];
   const points=d.points||[],paths=d.paths||(d.cameras?[{points:d.cameras}]:[]);
   let mesh=null;
   if(choice==='room'&&d.dense&&layer!=='points'){
@@ -155,7 +158,12 @@ async function loadMap(){
   if(d.overlap_bundle_adjustment){const b=d.overlap_bundle_adjustment;$('mapSources').insertAdjacentHTML('beforeend',`<p>Overlap camera refinement: ${esc(b.state)}${b.heldout_before_px!=null?' · held-out pixel error '+Number(b.heldout_before_px).toFixed(2)+' → '+Number(b.heldout_after_px).toFixed(2):' · '+esc(b.reason||'')}. Rejected refinements do not replace the existing geometry.</p>`);}
   for(const [i,capture] of (d.sessions||[]).entries()){const t=capture.tracking;if(t?.processed_frames)$('mapSources').insertAdjacentHTML('beforeend',`<p>Capture ${i+1} tracking: ${Number(t.image_width)}×${Number(t.image_height)} · ${Number(t.tracked_frames)}/${Number(t.processed_frames)} frames tracked · ${Number(t.tracking_losses)} losses · ${(Number(t.mean_feed_seconds)*1000).toFixed(0)} ms/frame.</p>`);}
   if(d.dense)$('mapSources').insertAdjacentHTML('afterbegin',`<div class="card"><h3>Reconstructed surfaces</h3><p>${d.dense.integrated_frames||0} matched depth frames · ${d.dense.triangles||0} mesh triangles. ${esc(d.dense.reason||'Metric scale and door clearance are not verified. Path planning / autonomous flight remain blocked.')}</p><p>${esc(JSON.stringify(d.dense.rejected||{}))}</p><a href="/api/room-map/${room.id}/room-mesh.ply" download>Download surface mesh</a> · <a href="/api/room-map/${room.id}/occupancy.json" download>Download tentative occupancy</a></div>`);
-  if(viewer.mesh)$('mapStatus').textContent=`${viewer.mesh.vertices.length.toLocaleString()} surface vertices · ${viewer.mesh.triangles.length.toLocaleString()} triangles · arbitrary map units. `+($('roomLayer').value==='structure'?'Blue: wall · green: floor · pink: ceiling · orange: door candidates.':`Textured surfaces · ${viewer.mesh.objects?.length||0} depth-positioned objects · ${viewer.mesh.floor_points?.length||0} observed floor samples. Photo-textured triangles: ${viewer.mesh.texture?.textured_triangles||0}. Floor: ${viewer.mesh.floor?.state||'not fitted'} · ${viewer.mesh.room_structure?.walls?.length||0} wall patches · ${viewer.mesh.room_structure?.corners?.length||0} corner candidates. Rebuild older captures to add these layers.`);
+  if(viewer.mesh)$('mapStatus').textContent=`${viewer.mesh.vertices.length.toLocaleString()} surface vertices · ${viewer.mesh.triangles.length.toLocaleString()} triangles · ${d.units||'arbitrary map units'}. `+($('roomLayer').value==='structure'?'Blue: wall · green: floor · pink: ceiling · orange: door candidates.':`Textured surfaces · ${viewer.mesh.objects?.length||0} depth-positioned objects · ${viewer.mesh.floor_points?.length||0} observed floor samples. Photo-textured triangles: ${viewer.mesh.texture?.textured_triangles||0}. Floor: ${viewer.mesh.floor?.state||'not fitted'} · ${viewer.mesh.room_structure?.walls?.length||0} wall patches · ${viewer.mesh.room_structure?.corners?.length||0} corner candidates. Rebuild older captures to add these layers.`);
+  const live=await api(`live-position/${roomId}?choice=${encodeURIComponent(choice)}`);
+  if(d.marker_mapping){const m=d.marker_mapping;const ids=[...new Set((m.markers||[]).map(x=>x.id))];$('mapSources').insertAdjacentHTML('beforeend',`<div class="card"><h3>Marker-assisted reconstruction</h3><p>${esc(m.state)} · connected IDs: ${ids.length?ids.join(', '):'none'} · ${m.metric_scale_applied?'known-size marker scale applied':'marker metric scale unavailable'}. Experimental constraints; navigation and landing remain unverified.</p>${(m.captures||[]).map(c=>`<p>Capture ${esc(c.map_id.slice(0,8))}: ${esc(c.state)} — ${esc(c.reason||'')}</p>`).join('')}</div>`);}
+  if(!current())return;target.livePosition=live;target.draw();
+  if(live.state==='tracked')setTimeout(()=>{if(viewer===target)target.draw();},Math.max(0,(live.expires_at-Date.now()/1000)*1000)+20);
+  $('mapStatus').textContent+=' Live position: '+live.reason+'.';
   if(d.dense?.octomap?.startsWith('exported'))$('mapSources').insertAdjacentHTML('beforeend',`<p><a href="/api/room-map/${room.id}/room.ot" download>Download experimental OctoMap</a> · clearance and metric scale unverified</p>`);
  }catch(e){if(current()&&$('mapStatus'))$('mapStatus').textContent=e.message;}
 }
@@ -300,7 +308,7 @@ class CloudViewer{
   this.resize=new ResizeObserver(()=>this.draw());this.resize.observe(canvas);
  }
  set(points,paths){this.mesh=null;this.points=points.filter(p=>p.length>=3&&p.slice(0,3).every(Number.isFinite));this.paths=paths;if(!this.initialized&&this.points.length){this.initialized=true;this.fit();}else this.draw();}
- setMesh(mesh){this.mesh=mesh;this.prepareTexture(mesh);if(mesh.floor?.state==='estimated')this.basis=mesh.floor.basis;this.points=mesh.vertices;if(!this.initialized&&this.points.length){this.initialized=true;this.fit();}else this.draw();}
+ setMesh(mesh){this.mesh=mesh;this.prepareTexture(mesh);this.basis=mesh.floor?.state==='estimated'?mesh.floor.basis:mesh.orientation?.state==='estimated'?mesh.orientation.basis:[[1,0,0],[0,1,0],[0,0,1]];this.points=mesh.vertices;if(!this.initialized&&this.points.length){this.initialized=true;this.fit();}else this.draw();}
  fit(){if(this.points.length){const axes=[0,1,2].map(i=>this.points.map(p=>p[i]).sort((a,b)=>a-b));const lo=axes.map(a=>a[Math.floor(a.length*.01)]),hi=axes.map(a=>a[Math.min(a.length-1,Math.floor(a.length*.99))]);this.center=lo.map((v,i)=>(v+hi[i])/2);this.radius=Math.max(...hi.map((v,i)=>v-lo[i]),.001)/2;}if(this.mode==='inside'){const route=this.paths.find(p=>p.points?.length);if(route)this.center=route.points[Math.floor(route.points.length/2)].slice(0,3);this.pitch=0;}this.zoom=1;this.draw();}
  prepareTexture(mesh){const key=mesh.texture?.state==='ready'?mesh.textureUrl+'?v='+mesh.texture.version:null;if(!key||key===this.textureKey||typeof Image==='undefined')return;this.textureKey=key;this.textureImage=null;const image=new Image();image.onload=()=>{if(this.textureKey===key){this.textureImage=image;this.draw();}};image.src=key;}
  move(x,y,z){const delta=[x,y,z];this.center=this.center.map((v,i)=>v+this.basis.reduce((sum,row,j)=>sum+row[i]*delta[j],0));}
@@ -359,7 +367,10 @@ class CloudViewer{
     for(let i=0;i<8;i++)for(let axis=0;axis<3;axis++){const j=i^(1<<axis);if(j<i||!corners[i]||!corners[j])continue;ctx.beginPath();ctx.moveTo(...corners[i].slice(0,2));ctx.lineTo(...corners[j].slice(0,2));ctx.stroke();}ctx.setLineDash([]);
     const q=screen(object.center);if(q){ctx.fillStyle='#fff0cd';ctx.font='13px system-ui';ctx.fillText(object.label+(object.support<2?' (tentative)':''),q[0],q[1]);}
    }
-  }ctx.fillStyle=this.mesh?.style==='dense'?'#344b50':'#819baa';ctx.font='12px system-ui';ctx.fillText(this.points.length?'OBSERVED GEOMETRY · experimental alignment':'No saved geometry yet',18,25);
+  }
+  for(const marker of this.markerAnchors||[]){const q=screen(marker.position);if(!q)continue;ctx.fillStyle='#48ccdc';ctx.fillRect(q[0]-4,q[1]-4,8,8);ctx.font='12px system-ui';ctx.fillText('Marker '+marker.id,q[0]+7,q[1]-5);}
+  if(this.livePosition?.state==='tracked'&&this.livePosition.expires_at>Date.now()/1000){const q=screen(this.livePosition.point);if(q){ctx.fillStyle='#68eadb';ctx.strokeStyle='#ffffff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(q[0],q[1],8,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.font='12px system-ui';ctx.fillText('Live drone (SLAM estimate)',q[0]+12,q[1]);}}
+  ctx.fillStyle=this.mesh?.style==='dense'?'#344b50':'#819baa';ctx.font='12px system-ui';ctx.fillText(this.points.length?'OBSERVED GEOMETRY · experimental alignment':'No saved geometry yet',18,25);
  }
 }
 poll();setInterval(poll,3000);

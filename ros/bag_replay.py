@@ -126,6 +126,9 @@ class BagReplay(Node):
             message.data = json.dumps(data)
         elif hasattr(message, 'header'):
             # Original stamps remain intact in the read-only bag and image metadata.
+            if isinstance(message,CompressedImage):
+                original=message.header.stamp.sec*1_000_000_000+message.header.stamp.nanosec
+                message.header.frame_id='tello_camera_optical_frame|source_ns='+str(original)
             message.header.stamp.sec,message.header.stamp.nanosec=divmod(now,1_000_000_000)
         self.publishers_by_topic[topic].publish(message)
 

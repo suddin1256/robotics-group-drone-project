@@ -69,12 +69,12 @@ def transformed_frame(pose,depth,transform):
     output=pose.copy();output[:3,:3]=r@pose[:3,:3];output[:3,3]=s*r@pose[:3,3]+t
     return output,depth*s
 
-def reconstruct(room,aligned,voxel,max_frames=160):
+def reconstruct(room,aligned,voxel,max_frames=160,units=None):
     """aligned: (capture path, current map JSON, source->anchor similarity)."""
     import open3d as o3d
     volume=o3d.pipelines.integration.ScalableTSDFVolume(voxel_length=voxel,sdf_trunc=voxel*4,
         color_type=o3d.pipelines.integration.TSDFVolumeColorType.RGB8)
-    stats=Counter();accepted=[];rays=[];door_evidence=[];semantic_points=[];objects=[];up_hints=[];texture_frames=[];texture_rng=np.random.default_rng(21)
+    stats=Counter();accepted=[];rays=[];door_evidence=[];semantic_points=[];objects=[];up_hints=[];camera_ups=[];texture_frames=[];texture_rng=np.random.default_rng(21)
     for capture,data,transform in aligned:
         try:source=json.loads((capture/'source.json').read_text());live=Path(source['live']);k,d,w,h=camera_parameters(live.parent/'assets/tello_320_dense.yaml')
         except (OSError,ValueError,KeyError):stats['missing session source']+=1;continue
@@ -131,6 +131,7 @@ def reconstruct(room,aligned,voxel,max_frames=160):
                     o3d.geometry.Image(rectified.astype(np.float32)),depth_scale=1.,depth_trunc=max(float(rectified.max())+voxel,voxel),convert_rgb_to_intensity=False)
                 intrinsic=o3d.camera.PinholeCameraIntrinsic(w,h,k[0,0],k[1,1],k[0,2],k[1,2])
                 volume.integrate(image,intrinsic,np.linalg.inv(pose))
+                camera_ups.append(-pose[:3,1])  # OpenCV image Y points downward.
                 yy,xx=np.mgrid[6:h-6:12,6:w-6:12];zs=rectified[yy,xx].ravel();xx=xx.ravel();yy=yy.ravel();good=zs>0
                 cp=np.column_stack([(xx-k[0,2])/k[0,0],(yy-k[1,2])/k[1,1],np.ones(len(xx))])*zs[:,None]
                 endpoints=cp[good]@pose[:3,:3].T+pose[:3,3]
@@ -192,7 +193,7 @@ def reconstruct(room,aligned,voxel,max_frames=160):
         if key not in occupied and count>=3:cells.append({'cell':[int(v) for v in key],'state':'free_candidate','hits':0,'misses':count})
     telemetry_checks={key:stats.pop(key,0) for key in ['captures with telemetry alignment','frames checked against hardware pose']}
     summary={'state':'ready' if accepted else 'waiting','integrated_frames':len(accepted),'rejected':dict(stats),'telemetry_checks':telemetry_checks,'voxel_size':voxel,
-        'vertices':len(mesh.vertices),'triangles':len(mesh.triangles),'units':'arbitrary anchor-map units','metric_validated':False,
+        'vertices':len(mesh.vertices),'triangles':len(mesh.triangles),'units':units or 'arbitrary anchor-map units','metric_validated':False,
         'planning_ready':False,'blocking_reasons':['Camera calibration needs validation for the active flight mode.','Metric scale and clearance require measured validation.','Predicted depth is not a range sensor.'],
         'frames':accepted,'doors':door_evidence[-100:],'note':'TSDF surface reconstruction; no automatic navigation or motor commands.'}
     exporter=Path(__file__).resolve().parents[1]/'build/occupancy/octomap_export'
@@ -223,7 +224,8 @@ def reconstruct(room,aligned,voxel,max_frames=160):
             if count and distances[0]<(voxel*4)**2:structure_colors[i]=palette.get(int(samples[indices[0],3]),[.4,.48,.52])
     summary['placed_objects']=len(objects)
     summary['floor_samples']=sum(point[3]==3 for point in semantic_points)
-    from room_floor import floor_plane
+    from room_floor import floor_plane,camera_orientation
+    orientation=camera_orientation(camera_ups)
     hint=np.median(up_hints,axis=0) if up_hints else None
     if hint is not None:
         hint=hint/np.linalg.norm(hint) if np.linalg.norm(hint)>.5 else None
@@ -248,6 +250,7 @@ def reconstruct(room,aligned,voxel,max_frames=160):
     step=max(1,int(math.ceil(len(surface_points)/100000)))
     result={'vertices':vertices.tolist(),'triangles':triangles.tolist(),'colors':np.clip(colors,0,1).tolist(),'structure_colors':structure_colors.tolist(),'objects':objects,'floor':floor,'floor_points':[point[:3] for point in semantic_points if point[3]==3],'surface_points':surface_points[::step].tolist(),'surface_colors':np.clip(surface_colors[::step],0,1).tolist(),'surface_radius':voxel*.7,'summary':summary}
     result['room_structure']=structure
+    result['orientation']=orientation
     from room_texture import texture_mesh
     result['texture']=texture_mesh(room,vertices,triangles,texture_frames,voxel)
     atomic(room/'room-mesh.json',result)

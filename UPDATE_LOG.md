@@ -1,5 +1,66 @@
 # Update log
 
+## Checkpoint 4 wrap-up
+
+- Split the dashboard into tabs so controls, vision, maps and telemetry are easier to find.
+- Added printed markers to help room mapping and positioning during VSLAM tracking loss.
+- Added return-direction previews and tested recovery with recorded flights.
+- Fixed a marker preview startup crash and upside-down room views when floor detection fails.
+- Continued autonomy testing. Automatic room scanning, return home and landing are still disabled because the tests are not reliable enough.
+- Checked Apple Silicon package support and added a marker import check to setup and updates.
+- Included printable home and wall markers. Recordings and personal room data stay local.
+
+## December 12, 2026 — Marker teaching (local)
+
+- Added read-only marker positioning recovery during SLAM loss and replayed the newest bedroom flight.
+
+- Organized the flight dashboard into Manual Control, Vision, Maps and Telemetry tabs.
+- Kept Hover and Land visible and stopped manual input when leaving its tab.
+
+- Added marker-assisted room scale, floor orientation and checked map alignment.
+- Added marker anchors to the 3D room view and rebuilt the bedroom capture.
+- Added a read-only return-direction preview; automatic return and landing remain disabled.
+
+- Audited the bedroom teaching flight and re-detected all five installed IDs from its recorded 640x480 preview.
+- Routed live marker detection through timestamped higher-resolution preview images without increasing SLAM/depth input size.
+- Added native-attitude flags so tilted/inverted ToF returns are not presented as clearance below.
+
+- Audited separate ToF/height signals across 19 recordings; preserved raw values and unconfirmed units.
+- Added raw downward-range, altitude-estimate, visual-Z and wall-marker camera-height displays. Surface changes remain candidates, not landing approval.
+- Added a testable scripted-mission sequence preview without flight outputs.
+
+- Added live ArUco IDs 0–5, camera-relative range and pose-quality feedback.
+- Save a stable grounded ID 0 camera reference and timestamped marker observations for manual teaching flights.
+- Hide stale readings. Keep marker processing passive: no RTH, room boundary enforcement or automatic landing is enabled.
+- Wall-sheet bottoms at 4 ft correspond to marker centres at 1.361228 m; ID 0 placement is independent.
+
+
+## December 11, 2026 — Manual step-and-rescan experiment (local)
+
+- Added live tracking-health feedback and forward-step pauses for stale visual poses, weak landmarks and coordinate resets. Require stable visual recovery and forward release after a tracking stop.
+- Selected the benchmarked 196-pixel metric-depth input for Intel live flights; post-flight processing stays unchanged.
+
+- Checked the newest flight: stale movement/person data and the old four-second timeout ended short steps before the distance budget. Increased the bounded timeout to ten seconds while retaining freshness stops.
+- Measure horizontal displacement from the step origin so position jitter cannot accumulate as travelled distance.
+- Queue dense room reconstruction until the active session ends to prioritize live processing.
+- Added an estimated live drone marker for matching capture frames and accepted room alignments. Hide stale, lost or unaligned poses without resetting the view. Exploration remains preview-only.
+
+- Diagnosed the second dining-room test: the 40% battery reserve stopped stepping about 13 seconds after it was enabled. Kept that reserve unchanged.
+- Battery/status cutoff and test expiry now latch a clear step-stopped state instead of silently falling back to continuous avoidance. Recovery requires an explicit OFF/ON request after resolving the cause.
+- Hover/Stop cancels the current step and rescans without turning the whole test off; Land still disarms it.
+
+- Checked the dining-room test: hover-settling resets, stale person frames and duplicate motion timestamps interrupted steps.
+- Set experimental person-detection freshness to one second. People detections still stop forward motion; stale data still blocks it.
+- Allowed small hover corrections during experimental settling, while checking position drift and sustained motion.
+- Deduplicated motion records and rejected backward timestamps instead of retiming old data.
+- Separated strict controls from the experimental button to prevent accidental mode changes.
+- Simplified manual avoidance to one ON/OFF button. Shadib gets step mode; other Apple Silicon profiles also get a step/continuous dropdown. Mode changes stop movement and turn avoidance OFF. New sessions start OFF with a visible warning.
+
+- Added an optional manual step mode: check four feet of forward clearance, request one short forward step, brake before the two-foot budget, stop and wait for a new scan.
+- Holding forward now repeats completed steps after three seconds of settling and a fresh accepted scan. Faults still require release or OFF/ON.
+- Added position-based step accounting, a time limit, and stops for stale tracking, jumps, people and manual intervention.
+- Kept current camera depth and hardware motion marked unvalidated. Strict steps remain gated. Added a separate two-minute experimental manual test that explicitly permits estimates, with person/freshness/tracking stops retained. Actual two-foot stopping accuracy is not proven.
+
 ## December 5, 2026 — Checkpoint 4
 
 - Added Bluetooth controller support for manual recovery and flight control.

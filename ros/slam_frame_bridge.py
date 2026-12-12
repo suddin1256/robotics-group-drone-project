@@ -54,12 +54,21 @@ class FrameBridge(Node):
                 for old in sorted(archive.glob('*.json'))[:-4096]:old.unlink(missing_ok=True)
 
     def receive_preview(self, message):
-        age = time.time() - (message.header.stamp.sec + message.header.stamp.nanosec * 1e-9)
+        stamp=message.header.stamp.sec+message.header.stamp.nanosec*1e-9
+        age = time.time() - stamp
         if not -0.5 <= age <= 0.5:
             return
         preview = folder / 'video.tmp'
         preview.write_bytes(bytes(message.data))
         preview.replace(folder / 'video.jpg')
+        source=stamp
+        if '|source_ns=' in message.header.frame_id:
+            source=int(message.header.frame_id.rsplit('|source_ns=',1)[1])/1e9
+        # Keep compressed image, capture time and original source time together.
+        # Marker worker decodes this at its own capped rate; SLAM/depth stay 320.
+        marker=folder/'marker-preview.bin.tmp'
+        marker.write_bytes(struct.pack('<dd',stamp,source)+bytes(message.data))
+        marker.replace(folder/'marker-preview.bin')
         self.last_preview = time.monotonic()
 
     def receive_telemetry(self, message):

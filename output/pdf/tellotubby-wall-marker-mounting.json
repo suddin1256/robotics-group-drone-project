@@ -1,0 +1,73 @@
+{
+  "dictionary": "DICT_4X4_50",
+  "marker_length_m": 0.15,
+  "border_bits": 1,
+  "paper": "US Letter, portrait, untrimmed",
+  "print_scale": "100% / Actual size",
+  "mounting_rule": "Bottom edge of paper 4 feet above floor",
+  "paper_bottom_height_m": 1.2192,
+  "black_square_bottom_from_paper_bottom_pt": 190,
+  "marker_center_from_paper_bottom_m": 0.14202777777777775,
+  "wall_marker_center_height_m": 1.3612277777777777,
+  "intended_camera_height_m": 1.524,
+  "initial_room_wall_ids": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "spare_wall_ids": [
+    5
+  ],
+  "wall_markers": [
+    {
+      "id": 1,
+      "role": "wall_reference",
+      "center_height_m": 1.3612277777777777,
+      "room_xy_m": null,
+      "wall_orientation": null
+    },
+    {
+      "id": 2,
+      "role": "wall_reference",
+      "center_height_m": 1.3612277777777777,
+      "room_xy_m": null,
+      "wall_orientation": null
+    },
+    {
+      "id": 3,
+      "role": "wall_reference",
+      "center_height_m": 1.3612277777777777,
+      "room_xy_m": null,
+      "wall_orientation": null
+    },
+    {
+      "id": 4,
+      "role": "wall_reference",
+      "center_height_m": 1.3612277777777777,
+      "room_xy_m": null,
+      "wall_orientation": null
+    },
+    {
+      "id": 5,
+      "role": "wall_reference",
+      "center_height_m": 1.3612277777777777,
+      "room_xy_m": null,
+      "wall_orientation": null
+    }
+  ],
+  "id_0": {
+    "role": "optional_home_or_landing_reference",
+    "required": false,
+    "position_m": null,
+    "orientation": null,
+    "mounting_height": "Independent; measure for each placement"
+  },
+  "landing_target": {
+    "position_m": null,
+    "surface_height_m": null,
+    "configured": false
+  },
+  "state": "Mounting specification only; room wall positions and landing target have not been surveyed or loaded into flight control",
+  "flight_authorized": false
+}

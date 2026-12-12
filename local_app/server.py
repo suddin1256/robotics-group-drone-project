@@ -1,7 +1,8 @@
 import json,mimetypes,secrets,threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import urlparse,parse_qs
+from .live_position import position as live_position
 from .store import Store
 from .manager import Manager,ROOT,profile_settings
 from .recordings import inventory,scan
@@ -47,6 +48,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(found);return
             if path=='/api/recordings':self.respond(inventory(store));return
             parts=path.strip('/').split('/')
+            if len(parts)==3 and parts[:2]==['api','live-position']:
+                store.one('rooms',parts[2]);manager=self.server.manager
+                with manager.lock:
+                    row=store.one('sessions',manager.active) if manager.active else None
+                if not row or row['kind']!='live' or row['room_id']!=parts[2]:
+                    self.respond({'state':'inactive','reason':'No live flight in this room'});return
+                live=Path(row['runtime'])/'live'
+                try:
+                    data=json.loads((live/'map.json').read_text())
+                    captures=store.rows('SELECT * FROM maps WHERE session_id=? AND origin=?',(row['id'],str(data['map_origin'])))
+                    room_file=store.root/'rooms'/parts[2]/'room-map.json'
+                    room_map=json.loads(room_file.read_text()) if room_file.exists() else {}
+                    choice=parse_qs(urlparse(self.path).query).get('choice',['room'])[0]
+                    self.respond(live_position(live,captures[0] if captures else None,room_map,choice));return
+                except (OSError,ValueError,KeyError):
+                    self.respond({'state':'unavailable','reason':'Waiting for live tracking'});return
             if len(parts)==3 and parts[:2]==['api','rooms']:
                 room=store.one('rooms',parts[2]);room['recordings']=store.rows('SELECT * FROM recordings WHERE room_id=? ORDER BY created DESC',(room['id'],));room['sessions']=store.rows('SELECT * FROM sessions WHERE room_id=? ORDER BY created DESC',(room['id'],));room['maps']=store.rows('SELECT * FROM maps WHERE room_id=? ORDER BY updated DESC',(room['id'],));room['build']=self.server.manager.room_build_state(room['id']);self.respond(room);return
             if len(parts)==4 and parts[:2]==['api','room-map']:

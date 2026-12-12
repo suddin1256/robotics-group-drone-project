@@ -1,5 +1,78 @@
 # Command supervisor prototype
 
+## Visual tracking test
+
+Restart the app and launch a new live session. Intel live sessions use the
+benchmarked 196-pixel metric-depth input; replay processing is unchanged.
+Manually take off, hold still, and enable Object avoidance. The supervisor shows
+visual tracking state, matched landmarks and the reason for a pause.
+
+Forward steps require a visual pose no more than 0.75 seconds old and at least
+20 matched landmarks. A sharp drop below 35% of a recent feature baseline also
+pauses movement. These are experimental health heuristics, not calibrated tracking
+accuracy thresholds. The bridge checks observations every 0.2 seconds; a stalled
+pipeline is detected by the age limit, not instantaneously.
+
+Recovery needs two seconds and four distinct tracked frames. Tracking loss or
+map-frame reset cancels the step and requires releasing forward before starting
+again, followed by the normal stopped scan. Telemetry cannot bypass visual loss.
+Manual landing and recovery controls remain available. Object avoidance OFF
+bypasses these forward interlocks. This does not implement return-to-home or
+improve SLAM's internal relocalization algorithm.
+
+## Manual step-and-rescan experiment
+
+The dashboard has an opt-in manual step mode. Holding forward requests slow bounded steps separated by a stopped rescan. It requires four feet (1.2192 m) of validated
+forward clearance plus the 0.25 m stopping margin, and fresh validated position
+tracking in one fixed coordinate frame. Movement is capped at 10 RC units.
+Estimated horizontal displacement from the step origin triggers braking at 0.4596 m, before the
+0.6096 m (two-foot) budget; a ten-second timeout also stops a step. This is not
+a guarantee that the physical drone stops within two feet: braking and drift
+still need measurement.
+
+After stopping, it waits at least three seconds for settling and requires
+depth/person images captured after that settling period. Slow depth can be up
+to four seconds old only in this stopped-scan path. Camera and position streams
+must remain fresh, and person detection must be current before and during a
+step. During the short step, the accepted static clearance budget is retained;
+new obstacle evidence, person detection, tracking loss/jumps, input loss,
+manual stop/land or another movement axis cancels forward stepping. Releasing
+forward stops immediately. Held forward repeats only after normal distance completion, settling and a new accepted scan. Faults require forward release; critical flight-state faults require OFF/ON.
+
+The native telemetry position is exposed as an unvalidated estimate. The current
+monocular depth bridge still reports `range_validated: false` and native motion
+reports `position_validated: false`. Strict step mode requires validated providers.
+The **Object avoidance: ON/OFF** button in step mode explicitly permits these
+estimates for a two-minute manual test session. It can
+only be enabled with active neutral controls, fresh airborne status and battery
+above 40%. It never relabels either source as validated, enables autonomy or
+grants a collision-protection guarantee. It retains range/coverage, person,
+camera freshness, pose freshness/jump, movement-budget and rescan gates. Hover/Stop
+cancels the current step and restarts scanning without changing the selected mode.
+Landing disarms this test. Loss of airborne status, the 40% reserve or test expiry
+latches a blocked step state, without falling back to continuous filtering. Re-enabling is
+explicit, and it is off after restarting. Clear the test area and keep people out
+of its flight path; this is not a verified obstacle-avoidance system.
+Experimental person detections expire after one second, rather than the strict
+mode's 0.75 seconds. Positive detections still block/stop forward input; this
+does not assume a person will remain stationary. The experimental settling test
+allows speeds up to 0.15 m/s with no more than 0.10 m displacement from its hover
+anchor. Sustained speed above that threshold for 0.5 seconds, excessive drift,
+frame changes or tracking gaps restart settling. Strict-mode limits are unchanged.
+Repeated MVO records no longer refresh their capture stamps; out-of-order source
+and host timestamps are discarded. Missing new telemetry still becomes stale.
+The manual UI has one ON/OFF button. Shadib's profile exposes step mode only;
+other Apple Silicon profiles also have a step/continuous dropdown. New sessions
+using this UI start OFF (manual bypass), with a visible warning. Turn ON after
+manual takeoff with neutral controls. Switching the dropdown stops movement and
+turns avoidance OFF, requiring a separate ON request. Continuous mode retains
+the strict validated-range/freshness gates and can still block on faster hardware.
+Developer autonomy controls are folded away and are not needed for these tests.
+The policy rejects switching to strict mode during an active experimental test.
+This update does not calibrate either source. Pausing avoidance
+turns step mode off and restores the existing manual-only bypass; it grants no
+automatic movement or protection. No automatic takeoff, turning or exploration.
+
 The dashboard, keyboard and controller now send human intent to a supervisor.
 Future planner and scanner nodes have separate input topics. No autonomous
 planner or exploration flight is started by this update.
@@ -93,12 +166,14 @@ sequence is not blocked; automatic landing-site validation is not implemented.
 The flight dashboard shows the supervisor state, selected source, final RC
 output, distance-validation status and why a request was blocked.
 
-**Pause obstacle avoidance (manual only)** first clears current movement and
+**Object avoidance OFF (manual only)** first clears current movement and
 stops autonomy, then bypasses the forward avoidance filter. A red banner remains
 visible. It does not disable manual priority, source freshness, arming checks,
 driver watchdogs or battery protection. Releasing/reapplying forward input is
-required. Resuming avoidance never resumes autonomy automatically. Pause resets
-to active at each supervisor launch.
+required. Turning avoidance ON never resumes autonomy automatically. Sessions
+using the profile-based single-button UI start OFF with a visible warning;
+the standalone policy retains its strict active default unless the launcher
+explicitly selects that manual test UI.
 
 **Enable / resume autonomy input** selects the future planner or scanner stream;
 it cannot start either program or arm/take off the drone. It is rejected when
@@ -147,3 +222,5 @@ The bag player excludes control topics; recorded commands are never executed.
 This follows the layered input/filter/output pattern used by
 [Nav2 Collision Monitor](https://docs.nav2.org/rolling/configuration_and_development/configuration_guide/core_servers/collision_monitor/configuring_collision_monitor_node/),
 but does not install Nav2 or inherit its sensor capabilities.
+
+Live room position uses the current tracked camera pose, not a keyframe or raw takeoff coordinates. The marker is shown only in its matching capture frame or through an accepted room alignment; stale/lost and unaligned poses are hidden. It is an estimate, not a return-home localization guarantee. Dense room rebuilding is queued until the active flight ends to reserve processing for live perception. Exploration remains preview-only; no movement toward unknown cells is authorized.

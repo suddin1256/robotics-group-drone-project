@@ -18,4 +18,12 @@ assert(v.pitch>0,'Overview drag must stay above the floor');canvas.onpointerup()
 v.mode='inside';v.yaw=0;v.pitch=0;v.center=[0,0,0];
 assert(v.project([0,2,0])[2]>0);assert(v.project([0,2,1])[1]>0);
 const saved=v.center.slice();v.zoom=2;v.setMesh(v.mesh);assert.deepEqual(v.center,saved);assert.equal(v.zoom,2);
+v.livePosition={state:'tracked',point:[0,2,0],expires_at:Date.now()/1000+10};v.draw();
+assert.equal(fills.at(-1),'#68eadb','Fresh aligned live pose draws a drone marker');
+assert.deepEqual(v.center,saved,'Live marker must not reset the view');
+v.livePosition.expires_at=0;const before=fills.filter(x=>x==='#68eadb').length;v.draw();
+assert.equal(fills.filter(x=>x==='#68eadb').length,before,'Expired poses must disappear');
 console.log('Overview orientation, occlusion, drag limits, inside projection and refresh preservation passed.');
+v.setMesh({vertices:[[0,0,0]],triangles:[],orientation:{state:'estimated',basis:[[1,0,0],[0,0,1],[0,-1,0]]}});
+assert(v.project([0,-1,0])[1]>v.project([0,0,0])[1],'Camera up fallback must display native -Y upright');
+v.setMesh({vertices:[[0,0,0]],triangles:[]});assert.deepEqual(v.basis,[[1,0,0],[0,1,0],[0,0,1]],'Missing orientation must not retain another map basis');

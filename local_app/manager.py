@@ -12,7 +12,7 @@ def profile_settings(name):
     legacy=legacy and (Path.home()/'Documents/tello-ros2/pixi.toml').exists() and (Path.home()/'Documents/tello-slam/pixi.toml').exists()
     optimized=first in {'nahil','rian'} and silicon
     mapping_ready=(ROOT/'vision/models/mapping-ready.json').is_file()
-    return {'reuse_existing':bool(legacy),'depth_model':'metric-indoor' if mapping_ready else 'depth-anything' if optimized else 'midas',
+    return {'reuse_existing':bool(legacy),'metric_depth_input_size':266 if silicon else 196,'avoidance_ui':'step' if first=='shadib' or not silicon else 'select','depth_model':'metric-indoor' if mapping_ready else 'depth-anything' if optimized else 'midas',
             'label':'Existing Intel Mac setup' if legacy else 'Apple Silicon / Depth Anything' if optimized else 'Portable setup / MiDaS',
             'note':'Profile preferences are checked against this computer. Profiles are local presets, not accounts.'}
 
@@ -42,7 +42,7 @@ class Manager:
             except OSError:row['log_tail']=''
             return row
     def command(self,profile,kind,runtime,recording=None,destination=None,quick=False):
-        settings=profile_settings(profile['name']);cmd=[sys.executable,str(ROOT/'start.py'),'--driver','community','--runtime-dir',str(runtime),'--port',str(self.port)]
+        settings=profile_settings(profile['name']);cmd=[sys.executable,str(ROOT/'start.py'),'--driver','community','--runtime-dir',str(runtime),'--port',str(self.port),'--avoidance-ui',settings['avoidance_ui']]
         if settings['reuse_existing']:cmd+=['--reuse-existing']
         if kind in {'replay','demo'}:cmd+=['--domain-id','73']
         if quick:cmd+=['--no-slam']
@@ -51,11 +51,12 @@ class Manager:
             cmd+=['--bag',str(recording)]
             if not quick:cmd+=['--slam-all-frames']
         elif kind=='demo':cmd+=['--demo','--no-slam'] if not quick else ['--demo']
-        elif kind=='live':cmd+=['--enable-flight','--record','--record-dir',str(destination)]
+        elif kind=='live':cmd+=['--enable-flight','--record','--record-dir',str(destination),'--metric-depth-input-size',str(settings['metric_depth_input_size'])]
         else:raise ValueError('Unknown session type')
         return cmd,settings
     def start(self,room_id,profile_id,kind,recording_id=None,ready=False,quick=False):
         with self.lock:
+            if kind=='live' and self.rebuild_process and self.rebuild_process.poll() is None:raise ValueError('Wait for the current room map update to finish before starting a live flight.')
             if self.batch_process and self.batch_process.poll() is None:raise ValueError('Stop the background room build before starting playback or a live flight.')
             if self.preparation and self.preparation.poll() is None:raise ValueError('Wait for model preparation to finish before starting a session.')
             if self.active:raise ValueError('End the current session before starting another.')
@@ -218,6 +219,8 @@ class Manager:
         with self.lock:self._rebuild(room_id,force)
     def _rebuild(self,room_id,force=False):
         self.pending_rooms.add(room_id)
+        # Live perception takes priority; finalize rebuilds the queued room.
+        if self.active and self.process and self.process.poll() is None:return
         if self.batch_process and self.batch_process.poll() is None:return
         if self.rebuild_process and self.rebuild_process.poll() is None:return
         if not force and time.monotonic()-self.last_rebuild<12:return
