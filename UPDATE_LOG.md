@@ -1,5 +1,11 @@
 # Update log
 
+## GitHub checks fix
+
+- Install the geometry and marker test dependencies in the source-check jobs.
+- Run all platform checks even if another platform fails.
+- The Apple Silicon vision installation, dependency check and Python tests passed on GitHub's ARM runner.
+
 ## Checkpoint 4 wrap-up
 
 - Split the dashboard into tabs so controls, vision, maps and telemetry are easier to find.

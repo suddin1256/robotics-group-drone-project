@@ -1,0 +1,5 @@
+# Small geometry/marker test stack; full models run in vision-apple-silicon.
+numpy==1.26.4
+scipy==1.13.1
+opencv-python==4.10.0.84
+PyYAML==6.0.2

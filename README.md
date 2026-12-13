@@ -31,7 +31,7 @@ The older Intel Mac also takes time to run the vision models. In the latest bedr
 
 Printed markers are development references that help the system estimate position and reconnect observations. In a recorded test, marker recovery produced position estimates during a VSLAM tracking loss. This is progress, but it does not prove that the drone can safely fly back or land by itself. Automatic exploration, return home and landing remain disabled; testing uses manual control and read-only previews.
 
-Apple Silicon setup uses native ARM dependencies. The new marker and dashboard features do not require CUDA or a paid AI service. We checked package availability and the automated tests on the Intel development Mac; a fresh install and live-flight test on a group member's Apple Silicon Mac are still needed. The pinned ONNX Runtime package requires macOS 14 or newer on Apple Silicon.
+Apple Silicon setup uses native ARM dependencies. The new marker and dashboard features do not require CUDA or a paid AI service. GitHub's Apple Silicon runner passed vision dependency installation, package consistency checks, model imports, a small deblur network check and the Python tests. A full setup and live-flight test on a group member's Mac are still needed. The pinned ONNX Runtime package requires macOS 14 or newer on Apple Silicon.
 
 Printable references: [home marker ID 0](output/pdf/tellotubby-home-marker-id-0-letter.pdf) and [wall markers IDs 1–5](output/pdf/tellotubby-wall-markers-ids-1-to-5-letter.pdf). Print at actual size and check the 150 mm black square. See [marker setup and limits](docs/marker-teaching.md).
 
